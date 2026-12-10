@@ -11,7 +11,7 @@ import argparse
 import sys
 import time
 
-from modetest import Bus
+from modetest import Bus, check_host_temp
 
 A, B = 0x4F, 0x4E
 
@@ -22,6 +22,7 @@ class Check:
         self.fails = 0
 
     def __call__(self, label, ok, detail=""):
+        check_host_temp()
         self.n += 1
         self.fails += not ok
         print("%-62s %s%s" % (label, "ok" if ok else "FEHLER", ("  " + detail) if detail else ""), flush=True)
@@ -96,6 +97,9 @@ def main():
     ap.add_argument("--port", default="/dev/ttyUSB0")
     ap.add_argument("--dump", help="Dumps als Hexstring in diese Datei schreiben")
     args = ap.parse_args()
+    temp = check_host_temp(70)
+    if temp is not None:
+        print("Host-CPU %.0f C" % temp)
     bus, c = Bus(args.port), Check()
     try:
         r, r2 = run(bus, c)

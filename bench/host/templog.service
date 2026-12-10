@@ -1,0 +1,10 @@
+[Unit]
+Description=Log CPU temperature and frequency every 30 s
+
+[Service]
+ExecStart=/usr/local/sbin/templog.sh
+Restart=always
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

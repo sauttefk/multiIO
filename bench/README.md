@@ -52,6 +52,25 @@ Für Modul B `-Spickit2sautter` statt `-SBUR142163742`.
 - `bustime.py BAUD N` – misst die tatsächliche Sendedauer über das eigene Echo.
 - `pk3volt.py` – liest Spannungen und Status des PICkit 3 (Scripting-Firmware).
 
+## Host-Temperatur (`host/`)
+
+Der Orange Pi ist zweimal ausgefallen, während ein PICkit die Module
+versorgte (Ursache Hitze oder Versorgung, nicht geklärt). Deshalb:
+
+- Höchsttakt in `/etc/default/cpufrequtils` auf `MAX_SPEED=816000` begrenzt.
+- `host/pk.sh` – Aufruf wie `pk2cmd`, wartet aber, bis die CPU unter
+  `LIMIT_C` (Standard 70 °C) liegt, und bricht nach `MAX_WAIT` s ab (Exit 3).
+- `modetest.py`/`protocoltest.py` starten nur unter 70 °C und brechen bei 80 °C ab.
+- `host/templog.sh` + `host/templog.service` – protokolliert alle 30 s
+  Temperatur, Takt und Last nach `/var/lib/templog/templog.csv` (SD-Karte,
+  übersteht einen Absturz). Installation:
+
+  ```sh
+  install -m 755 host/templog.sh /usr/local/sbin/templog.sh
+  install -m 644 host/templog.service /etc/systemd/system/templog.service
+  systemctl daemon-reload && systemctl enable --now templog.service
+  ```
+
 ## Abzüge (`dumps/`)
 
 Zustand der beiden Module vor dem ersten Schreibzugriff (2026-12-10):

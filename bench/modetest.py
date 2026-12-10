@@ -23,6 +23,24 @@ import time
 import serial
 
 DEV_A, DEV_B = 0x4F, 0x4E
+THERMAL = "/sys/class/thermal/thermal_zone0/temp"
+TEMP_ABORT_C = 80       # Test abbrechen, wenn der Host waehrend des Laufs so heiss wird
+
+
+def host_temp():
+    """CPU-Temperatur des Hosts in Grad C, oder None ausserhalb von Linux."""
+    try:
+        with open(THERMAL) as fh:
+            return int(fh.read()) / 1000.0
+    except OSError:
+        return None
+
+
+def check_host_temp(limit=TEMP_ABORT_C):
+    t = host_temp()
+    if t is not None and t >= limit:
+        raise SystemExit("Abbruch: Host-CPU %.0f C >= %d C" % (t, limit))
+    return t
 
 
 class Bus:
@@ -77,6 +95,7 @@ class Test:
         time.sleep(max(0.0, t_ref + seconds - time.time()))
 
     def check(self, label, exp_a, exp_b=None):
+        check_host_temp()
         exp_b = self.b_model if exp_b is None else exp_b
         a, b = self.bus.outputs(DEV_A), self.bus.outputs(DEV_B)
         ok = a == exp_a and b == exp_b
@@ -185,10 +204,16 @@ def main():
     ap.add_argument("--port", default="/dev/ttyUSB0")
     ap.add_argument("--quick", action="store_true")
     args = ap.parse_args()
+    temp = check_host_temp(70)
+    if temp is not None:
+        print("Host-CPU %.0f C" % temp)
     t = Test(Bus(args.port))
     try:
         run(t, args.quick)
     finally:
+        temp = host_temp()
+        if temp is not None:
+            print("Host-CPU %.0f C" % temp)
         print("ERGEBNIS: %d Schritte, %s" % (t.steps, "alle wie erwartet" if not t.fails else "%d Abweichung(en)" % t.fails))
     sys.exit(1 if t.fails else 0)
 
