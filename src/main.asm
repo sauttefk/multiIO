@@ -153,7 +153,7 @@ parseRx0        movfw   skipRxCnt       ; check if we are still skipping a confi
                 bz      parseRxX
 
                 xorlw   STARTBYTE       ; check if byte0 == 0
-                skpnz
+                bnz     parseRx0        ; no start byte: discard it and stay idle
                 incf    rxCount,f
                 movfw   rxCount
 
@@ -165,7 +165,7 @@ parseRx1        xorlw   0x01
 
                 movwf   rxByte1         ; store byte1
                 tstf    rxByte1
-                bz      parseRxE
+                bz      parseRx0        ; another start byte: wait for byte1 again
                 incf    rxCount,f
                 movfw   rxCount
 
@@ -219,6 +219,13 @@ parseRx4        movfw   rxByte1
                 goto    parseRxE
 
 parseRx5        movfw   rxByte1
+                xorlw   CMDCGACK        ; check for config dump of a device
+                bnz     parseRx5a
+                movlw   0xff
+                movwf   skipRxCnt       ; 255 eeprom bytes to skip
+                goto    parseRxE
+
+parseRx5a       movfw   rxByte1
                 xorlw   CMDCGET         ; check for read config command
                 bz      fRdConfig
 
@@ -386,7 +393,12 @@ endless         goto    parseRx         ;}
 #include        "uberFunctions.asm"
 #include        "serial.asm"
 #include        "utils.asm"
+ if $ > 0x1000
+    error "code of page 1 exceeds 0x0FFF"
+ endif
+                org     0x1000          ; page 2: eeprom routines (called with longcall/scall)
 #include        "eeprom.asm"
+#include        "crc.asm"
                 org     0x1800          ; third page
 #include        "init.asm"
 #include        "parameter.asm"

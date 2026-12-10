@@ -153,7 +153,7 @@ fWrTime         ;{
 
                 movfw   rxByte2
                 xorwf   deviceID,w      ; only this device
-                bnz     parseRxE        ; not us
+                bnz     fWrTime6        ; not us: skip the 5 time bytes
 
 fWrTime1        pcall   getRx           ; receive time
                 bz      fWrTime1
@@ -205,7 +205,7 @@ fWrConfig1      pcall   getRx
                 movwf   eeByte
                 movfw   cfgRxCnt
                 movwf   displayram+7
-                pcall   eeWrite
+                longcall    eeWrite
                 banksel cfgRxCnt
                 incf    cfgRxCnt,f
                 movfw   cfgRxCnt
