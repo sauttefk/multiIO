@@ -23,7 +23,7 @@ fReset          ;{
                 skpz
                 goto    parseRxE
 
-fReset1         pcall   safeOutput
+fReset1         longcall safeOutput
                 goto    0x0000
                 ;}
 
@@ -76,7 +76,7 @@ fOff1           movfw   rxByte2
 
 fOff2           bcf     funcUber,7      ; set off mode
                 bsf     funcUber,6      ; set service mode
-                pcall   dispatch
+                longcall dispatch
                 clrf    funcSemaphore
                 clrf    funcUber        ; set non service mode
                 goto    parseRxE
@@ -115,7 +115,7 @@ fOn1            movfw   rxByte2
 
 fOn2            bsf     funcUber,7      ; set on mode
                 bsf     funcUber,6      ; set service mode
-                pcall   dispatch
+                longcall dispatch
                 clrf    funcSemaphore
                 clrf    funcUber        ; set non service mode
                 goto    parseRxE
@@ -250,7 +250,7 @@ fCOutput        ;{
 
                 movfw   rxByte1
                 andlw   0x0f
-                pcall   genBitmask      ; generate bitmask for output
+                longcall genBitmask      ; generate bitmask for output
                 outputOff
 
                 goto    parseRxE
@@ -263,7 +263,7 @@ fSOutput        ;{
 
                 movfw   rxByte1
                 andlw   0x0f
-                pcall   genBitmask      ; generate bitmask for output
+                longcall genBitmask      ; generate bitmask for output
                 outputOn
 
                 goto    parseRxE
@@ -304,7 +304,7 @@ fRdInput        ;{
 
                 movfw   rxByte1
                 andlw   0x0f
-                pcall   genBitmask      ; generate bitmask for output
+                longcall genBitmask      ; generate bitmask for output
 
                 movfw   iInputLo        ; check lo input
                 andwf   bitmaskLo,w
@@ -360,7 +360,7 @@ fRdOutput       ;{
 
                 movfw   rxByte1
                 andlw   0x0f
-                pcall   genBitmask      ; generate bitmask for output
+                longcall genBitmask      ; generate bitmask for output
 
                 movfw   outputLo        ; check lo output
                 andwf   bitmaskLo,w

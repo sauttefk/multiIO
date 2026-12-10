@@ -182,13 +182,12 @@ safeOutput      ;{
                 banksel eeByte
                 movwf   eeByte
                 movlw   eeOutputLo
-                longcall    eeWrite
+                pcall   eeWrite
 
                 banksel outputHi
                 movfw   outputHi
                 banksel eeByte
                 movwf   eeByte
                 movlw   eeOutputHi
-                longcall    eeWrite
-                return
+                goto    eeWrite
                 ;}

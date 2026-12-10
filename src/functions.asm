@@ -458,7 +458,7 @@ fBlinker4:      bcf     INDF,1
 
                 movlw   devID2          ; we use funcDevID2 as T2 low phase
                 addwf   paramPtr1,w
-                longcall    eeRead
+                pcall   eeRead  
                 banksel funcDelay
                 movwf   funcDelay
                 incf    paramPtr2,w

@@ -121,7 +121,7 @@ main
 
                 banksel funcUber
                 bsf     funcUber,6      ; call function dispatcher in service mode
-                pcall   dispatch
+                longcall dispatch
 
 parseRx
 ;               banksel PIR2
@@ -188,7 +188,7 @@ parseRx3        movfw   rxByte1         ; edge detected
                 clrf    funcSemaphore
 ;               clrf    funcService
                 bcf     funcUber,6      ; set message dispatcher to non service mode
-                pcall   dispatch
+                longcall dispatch
                 goto    parseRxE
                                         ; neither positive nor negative edge
 parseRx4        movfw   rxByte1
@@ -286,7 +286,7 @@ parseRxE        clrf    rxCount
 parseRxX
                 banksel funcUber
                 bsf     funcUber,6      ; call function dispatcher in service mode
-                pcall   dispatch
+                longcall dispatch
 
 mainLoop1
                 banksel msgNum
@@ -380,7 +380,7 @@ mainLoop2       goto    parseRx
 
 powerDown       disableirq
                 bcf     PIR2,LVDIF      ; clear low voltage detection bit
-                pcall   safeOutput
+                longcall safeOutput
                 banksel WDTCON
                 movlw   0x13
                 movwf   WDTCON
@@ -388,17 +388,23 @@ powerDown       disableirq
 endless         goto    parseRx         ;}
 
 
-#include        "dispatch.asm"
-#include        "functions.asm"
 #include        "uberFunctions.asm"
 #include        "serial.asm"
-#include        "utils.asm"
  if $ > 0x1000
     error "code of page 1 exceeds 0x0FFF"
  endif
-                org     0x1000          ; page 2: eeprom routines (called with longcall/scall)
+
+; page 2: function dispatcher, mode functions, helpers and eeprom routines.
+; Code on other pages must reach these with longcall (or scall from page 3).
+                org     0x1000
+#include        "dispatch.asm"
+#include        "functions.asm"
+#include        "utils.asm"
 #include        "eeprom.asm"
 #include        "crc.asm"
+ if $ > 0x1800
+    error "code of page 2 exceeds 0x17FF"
+ endif
                 org     0x1800          ; third page
 #include        "init.asm"
 #include        "parameter.asm"

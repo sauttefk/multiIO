@@ -15,7 +15,7 @@ dispatch
                                         ; loop start
 dispatchLoop    movlw   prescale_Mode
                 addwf   paramPtr1,w
-                longcall    eeRead
+                pcall   eeRead  
                 banksel funcPrescMode
                 movwf   funcPrescMode   ; function mode (low nibble), delay prescaler (high nibble)
                 skpnz
@@ -28,7 +28,7 @@ dispatchLoop    movlw   prescale_Mode
 
                 movlw   output
                 addwf   paramPtr1,w
-                longcall    eeRead
+                pcall   eeRead  
                 banksel funcOutBits
                 movwf   funcOutBits     ; output byte (lower nibble output 1, upper nibble output 2)
                 andlw   0x0f            ; get pointer to parameter ram of output 1
@@ -67,13 +67,13 @@ dispatchLoop2   movfw   temp1           ; number of eeprom parameters
 
                 movlw   input           ; get input ports for later match
                 addwf   paramPtr1,w
-                longcall    eeRead
+                pcall   eeRead  
                 banksel funcTypeInput
                 movwf   funcTypeInput   ; input port1 (low nibble), input port2 (high nibble)
 
                 movlw   devID1
                 addwf   paramPtr1,w
-                longcall    eeRead
+                pcall   eeRead  
                 banksel funcDevID1
                 movwf   funcDevID1      ; device ID 1
                 xorwf   rxDevID,w
@@ -91,7 +91,7 @@ dispatchLoop3   movfw   temp1           ; number of eeprom parameters
 
                 movlw   devID2
                 addwf   paramPtr1,w
-                longcall    eeRead
+                pcall   eeRead  
                 banksel funcDevID2
                 movwf   funcDevID2      ; device ID 2
                 xorwf   rxDevID,w
@@ -111,7 +111,7 @@ dispatchLoop4   movfw   temp1
 
                 movlw   delay
                 addwf   paramPtr1,w
-                longcall    eeRead
+                pcall   eeRead  
                 banksel funcDelay
                 movwf   funcDelay       ; delay (value is prescaled)
 
