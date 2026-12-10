@@ -32,6 +32,9 @@ iTestTimer2     btfss   PIE1,TMR2IE     ; test if timer2 500Hz interrupt is enab
                 goto    iExit           ; no so exit isr
                 bcf     PIR1,TMR2IF     ; clear timer2 H/W flag
 
+                incfsz  rxIdle,w        ; count 2 ms ticks since the last received byte
+                movwf   rxIdle          ; (saturates at 255)
+
                 bcf     time,0          ; make sure bit 0 is zero
                 incf    time,f
                 incf    time,f          ; simulate 1kHz timebase with 500Hz interrupt
@@ -605,6 +608,7 @@ rxCheckBuffer
                 bankisel    rxBuf
                 movff   RCREG,INDF      ; store char into ringbuffer
                 incf    rxNum,f         ; increment number of bytes in ringbuffer
+                clrf    rxIdle          ; restart the silence counter
                 incf    rxPutPtr,f      ; increment write pointer
                 movlw   (BUFSIZE)-1     ; BUFSIZE must be to the power of 2
                 andwf   rxPutPtr,f      ; mask write pointer to get easy wrap around

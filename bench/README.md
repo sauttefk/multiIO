@@ -52,6 +52,20 @@ Für Modul B `-Spickit2sautter` statt `-SBUR142163742`.
 - `bustime.py BAUD N` – misst die tatsächliche Sendedauer über das eigene Echo.
 - `pk3volt.py` – liest Spannungen und Status des PICkit 3 (Scripting-Firmware).
 
+## Konfiguration über den Bus (`config.py`)
+
+```sh
+python3 config.py read 4f                         # EEPROM von 0x4f als Hexdump
+python3 config.py read 4f -o 4f.bin               # als 256-Byte-Datei
+python3 config.py diff 4f build/multiIO.device0x4f.hex
+python3 config.py write 4f build/multiIO.device0x4f.hex
+```
+
+`write` liest erst alles, schreibt nur geänderte Blöcke und deaktiviert die
+Tabelle (Byte 3 = 0), bis der letzte Block sitzt; zum Schluss wird alles
+zurückgelesen. Die Geräte-ID (Byte 0) lässt sich so nicht ändern. Während des
+Schreibens schaltet das Modul seine Ausgänge aus.
+
 ## Host-Temperatur (`host/`)
 
 Der Orange Pi ist zweimal ausgefallen, während ein PICkit die Module

@@ -59,7 +59,8 @@ msgHi:          1
 msgID:          1
 
 cfgRxCnt:       1
-cfgTxCnt:       1
+cfgBlk:         1
+rxIdle:         1
 skipRxCnt:      1
 
 iCount:         1
@@ -116,7 +117,8 @@ clone70_7f_2:   0x10
                 endc
 
                 cblock  0x1a0
-functionRam2:   0x50
+functionRam2:   0x30
+cfgBuf:         0x10    ; block buffer for CMDCSET
                 endc
 
                 cblock  0x1f0   ; clone of 0x1f0-0x1ff

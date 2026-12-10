@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bench-Test des Busprotokolls (Parser, Zeit, Konfigurations-Dump).
+"""Bench-Test des Busprotokolls (Parser, Zeit, Timeouts, Konfiguration lesen/schreiben).
 
 Gleicher Aufbau wie modetest.py: Modul A = 0x4f, Modul B = 0x4e, 38400 Baud,
 Module frisch eingeschaltet. Die Erwartungen beschreiben das korrigierte
@@ -12,6 +12,7 @@ import sys
 import time
 
 from modetest import Bus, check_host_temp
+import config
 
 A, B = 0x4F, 0x4E
 
@@ -78,24 +79,64 @@ def run(bus, c):
     r = raw(bus, [0x00, 0x00, 0x04, A], 0.1)
     c("doppeltes Startbyte wird toleriert", r == bytes([0x00, 0x03, A]), r.hex(" "))
 
-    # 4. Konfigurations-Dump von B: 3 + 255 Byte; A und B werten ihn nicht als Kommandos aus.
-    r = raw(bus, [0x00, 0x0C, B], 1.0)   # Dump dauert ca. 0,5 s (1 Byte je Hauptschleife)
-    c("Dump von 0x4e vollstaendig (258 Byte)", len(r) == 258 and r[:3] == bytes([0x00, 0x0D, B]), "%d Byte" % len(r))
-    c("danach antworten beide", alive(bus, A) and alive(bus, B))
+    # 4. Ein einzelner Antwortkopf ohne Nutzdaten (00 0D xx) darf die Module nur kurz
+    #    (Timeout 50 ms) taub machen, nicht bis 18 weitere Bytes kommen.
+    raw(bus, [0x00, 0x0D, 0x01], 0.1)
+    c("Antwortkopf ohne Nutzdaten: Module hoeren nach 100 ms wieder", alive(bus, A) and alive(bus, B))
+    #    Ebenso ein abgebrochener Kopf (00 04 ohne ID).
+    raw(bus, [0x00, 0x04], 0.1)
+    c("abgebrochener Kopf wird verworfen", alive(bus, A))
+
+    # 5. Konfiguration blockweise lesen: CRC stimmt, Bytes 0..2 = ID und Ausgaenge.
+    img_b = config.read_all(bus, B)
+    img_a = config.read_all(bus, A)
+    c("0x4e komplett gelesen (16 Bloecke mit CRC)", img_b[0] == B)
+    c("0x4f komplett gelesen (16 Bloecke mit CRC)", img_a[0] == A)
+    c("danach antworten beide, Ausgaenge 0", alive(bus, A) and alive(bus, B)
+      and bus.outputs(A) == 0 and bus.outputs(B) == 0)
+
+    # 6. Schreiben in einen freien Block (15) von B, mit Nutzdaten, die Kommandos enthalten:
+    #    00 04 4f (Poll A), 00 13 4f (Flanke Eingang 3 von A -> A schaltet Ausgang 5),
+    #    00 94 4f (A Ausgang 4 setzen). A darf nichts davon ausfuehren.
+    blk = 15
+    old = img_b[blk * 16:blk * 16 + 16]
+    evil = bytes([0x00, 0x04, A, 0x00, 0x13, A, 0x00, 0x94, A, 0x00, 0x23, A, 0x00, 0x04, A, 0x55])
+    r = raw(bus, [0x00, 0x0E, B, blk] + list(evil) + [config.crc8(bytes([B, blk]) + evil)], 0.4)
+    c("Schreibblock: Antwort ist der gespeicherte Block", len(r) == 21 and r[4:20] == evil, r.hex(" "))
+    a = bus.outputs(A)
+    c("Nutzdaten mit Kommandofolgen loesen bei 0x4f nichts aus", a == 0, "A=%s" % a)
+    got = config.read_block(bus, B, blk)
+    c("Block 15 zurueckgelesen gleich", got == evil)
+
+    # 7. Falsche CRC: nichts schreiben, Antwort zeigt den alten Inhalt.
+    other = bytes(range(16))
+    r = raw(bus, [0x00, 0x0E, B, blk] + list(other) + [config.crc8(bytes([B, blk]) + other) ^ 0xFF], 0.4)
+    c("falsche CRC: Block bleibt unveraendert", len(r) == 21 and r[4:20] == evil, r.hex(" "))
+
+    # 8. Abgebrochener Schreibframe: nichts schreiben, danach wieder ansprechbar.
+    raw(bus, [0x00, 0x0E, B, blk] + list(other[:7]), 0.15)
+    c("abgebrochener Schreibframe: beide antworten", alive(bus, A) and alive(bus, B))
+    c("abgebrochener Schreibframe: Block unveraendert", config.read_block(bus, B, blk) == evil)
+
+    # 9. Block 0: Bytes 0..2 (ID, Ausgaenge) sind geschuetzt.
+    blk0 = bytearray(img_b[:16])
+    blk0[0], blk0[1], blk0[2] = 0x01, 0xFF, 0xFF
+    got = config.write_block(bus, B, 0, blk0)
+    c("Geraete-ID und gesicherte Ausgaenge nicht ueberschreibbar", got[:3] == img_b[:3], got[:3].hex())
+    c("0x4e antwortet weiter unter 0x4e", alive(bus, B))
+
+    # 10. Ganzes Abbild ueber config.write_image zuruecksetzen.
+    config.write_image(bus, B, img_b, log=lambda s: None)
+    c("Ausgangszustand von 0x4e wiederhergestellt", config.read_all(bus, B) == img_b)
     a, b = bus.outputs(A), bus.outputs(B)
-    c("danach Ausgaenge unveraendert", a == 0 and b == 0, "A=%s B=%s" % (a, b))
-    r2 = raw(bus, [0x00, 0x0C, A], 1.0)
-    c("Dump von 0x4f vollstaendig (258 Byte)", len(r2) == 258 and r2[:3] == bytes([0x00, 0x0D, A]), "%d Byte" % len(r2))
-    c("danach antworten beide", alive(bus, A) and alive(bus, B))
-    a, b = bus.outputs(A), bus.outputs(B)
-    c("danach Ausgaenge unveraendert", a == 0 and b == 0, "A=%s B=%s" % (a, b))
-    return r, r2
+    c("danach Ausgaenge 0", a == 0 and b == 0, "A=%s B=%s" % (a, b))
+    return img_b, img_a
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", default="/dev/ttyUSB0")
-    ap.add_argument("--dump", help="Dumps als Hexstring in diese Datei schreiben")
+    ap.add_argument("--dump", help="EEPROM-Abbilder (0x4e, 0x4f) als Hexstring in diese Datei schreiben")
     args = ap.parse_args()
     temp = check_host_temp(70)
     if temp is not None:

@@ -128,24 +128,14 @@ parseRx
 ;               btfsc   PIR2,LVDIF      ; detect low voltage
 ;               goto    powerDown
 
-                movfw   cfgTxCnt        ; check if we are still sending a config frame
-                bz      parseRx0
+parseRx0        movfw   skipRxCnt       ; check if we are still skipping payload of a frame
+                bz      parseRx0a       ; (the interrupt routine discards it)
+                movlw   RXTIMEOUT
+                subwf   rxIdle,w
+                bnc     parseRxX        ; still skipping: keep the main loop running
+                clrf    skipRxCnt       ; sender went silent: stop skipping
 
-                movfw   txNum
-                xorlw   BUFSIZE         ; check if there is free space in the ringbuffer
-                bz      parseRx0        ; wait for free space
-
-                movfw   cfgTxCnt
-                longcall    eeRead      ; read config eeprom
-                banksel cfgTxCnt
-                pcall   putTx           ; send config
-                banksel cfgTxCnt
-                incf    cfgTxCnt,f      ; increment config transmit counter
-
-parseRx0        movfw   skipRxCnt       ; check if we are still skipping a config frame
-                bnz     parseRx         ; don't read other commands
-
-                movfw   rxCount
+parseRx0a       movfw   rxCount
                 xorlw   0x00
                 bnz     parseRx1
 
@@ -161,7 +151,7 @@ parseRx1        xorlw   0x01
                 bnz     parseRx2
 
                 pcall   getRx
-                bz      parseRxX
+                bz      parseRxW
 
                 movwf   rxByte1         ; store byte1
                 tstf    rxByte1
@@ -170,7 +160,7 @@ parseRx1        xorlw   0x01
                 movfw   rxCount
 
 parseRx2        pcall   getRx
-                bz      parseRxX
+                bz      parseRxW
 
                 movwf   rxByte2         ; store byte2
 
@@ -221,8 +211,8 @@ parseRx4        movfw   rxByte1
 parseRx5        movfw   rxByte1
                 xorlw   CMDCGACK        ; check for config dump of a device
                 bnz     parseRx5a
-                movlw   0xff
-                movwf   skipRxCnt       ; 255 eeprom bytes to skip
+                movlw   CFGBLKSKIP
+                movwf   skipRxCnt       ; skip block number, data and crc
                 goto    parseRxE
 
 parseRx5a       movfw   rxByte1
@@ -283,6 +273,12 @@ parseRx6        movfw   rxByte1
                 bz      fOn
 
 parseRxE        clrf    rxCount
+                goto    parseRxX
+
+parseRxW        movlw   RXTIMEOUT       ; incomplete frame header and no byte waiting:
+                subwf   rxIdle,w        ; drop it after a silent gap
+                skpnc
+                clrf    rxCount
 parseRxX
                 banksel funcUber
                 bsf     funcUber,6      ; call function dispatcher in service mode

@@ -178,69 +178,138 @@ fWrTime6        movlw   0x05
                 ;}
 
 fRdConfig       ;{
+; 00 0C ID blk -> 00 0D ID blk d0..d15 crc
                 movfw   rxByte2
                 xorwf   deviceID,w      ; only this device
-                bnz     parseRxE        ; not us
-
-                movlw   STARTBYTE       ; startByte
-                pcall   putTx
-                movlw   CMDCGACK        ; send ACK
-                pcall   putTx
-                movfw   deviceID        ; send Device ID (this is also the first byte in the eeprom)
-                pcall   putTx
-                movlw   0x01
-                movwf   cfgTxCnt        ; init config transmit counter
-
+                bz      fRdConfig1
+                movlw   0x01            ; not us: skip block number
+                movwf   skipRxCnt
                 goto    parseRxE
+
+fRdConfig1      pcall   getRxTO         ; block number
+                bc      parseRxE        ; timeout
+                andlw   0x0f
+                movwf   cfgBlk
                 ;}
 
-fWrConfig       ;{
-                movfw   rxByte2
-                xorwf   deviceID,w      ; only this device
-                bnz     fWrConfig7      ; not us
-
-                clrf    cfgRxCnt
-fWrConfig1      pcall   getRx
-                bz      fWrConfig1
-                movwf   eeByte
-                movfw   cfgRxCnt
-                movwf   displayram+7
-                longcall    eeWrite
-                banksel cfgRxCnt
+sendCfgBlk      ;{
+; send eeprom block cfgBlk: 00 0D ID blk d0..d15 crc
+                movlw   STARTBYTE
+                pcall   putTx
+                movlw   CMDCGACK
+                pcall   putTx
+                clrf    crc
+                movfw   deviceID
+                pcall   putCrc
+                movfw   cfgBlk
+                pcall   putCrc
+                swapf   cfgBlk,w        ; eeprom address = blk * 16
+                movwf   cfgRxCnt
+sendCfgBlk1     movfw   cfgRxCnt
+                longcall eeRead
+                banksel crc
+                pcall   putCrc
                 incf    cfgRxCnt,f
                 movfw   cfgRxCnt
                 andlw   0x0f
-                bnz     fWrConfig1
-
-                movlw   STARTBYTE       ; startByte
+                bnz     sendCfgBlk1
+                movfw   crc
                 pcall   putTx
-                movlw   CMDACK          ; send ACK
-                pcall   putTx
-                movfw   deviceID        ; send Device ID
-                pcall   putTx
-
-fWrConfig3      pcall   getRx
-                bz      fWrConfig3
-fWrConfig4      pcall   getRx
-                bz      fWrConfig4
-fWrConfig5      pcall   getRx
-                bz      fWrConfig5
-                movfw   cfgRxCnt
-                bnz     fWrConfig1
-                goto    main
-
-
-fWrConfig7      movlw   0x10
-                movwf   cfgRxCnt
-fWrConfig8      movfw   cfgRxCnt
-                movwf   displayram+7
-                movlw   0x13
-                movwf   skipRxCnt
-fWrConfig9      tstf    skipRxCnt       ; wait until chunk and ack read
-                bnz     fWrConfig9
-                decfsz  cfgRxCnt,f
-                goto    fWrConfig8
                 goto    parseRxE
+
+putCrc          movwf   temp2           ; send W and add it to crc (bank 0 selected)
+                pcall   putTx
+                movfw   temp2
+                longcall CRC8
+                return
+                ;}
+
+fWrConfig       ;{
+; 00 0E ID blk d0..d15 crc -> 00 0D ID blk d0..d15 crc (block as stored)
+; A block with a wrong crc is not written; the answer then shows the old content.
+; After a write all outputs are switched off and the function state is cleared,
+; because timers of the old table do not fit the new one.
+                movfw   rxByte2
+                xorwf   deviceID,w      ; only this device
+                bz      fWrConfig1
+                movlw   CFGBLKSKIP      ; not us: skip block number, data and crc
+                movwf   skipRxCnt
+                goto    parseRxE
+
+fWrConfig1      pcall   getRxTO         ; block number
+                bc      parseRxE        ; timeout
+                movwf   cfgBlk
+                clrf    crc
+                movfw   deviceID
+                longcall CRC8
+                movfw   cfgBlk
+                longcall CRC8
+                clrf    cfgRxCnt
+fWrConfig2      pcall   getRxTO         ; 16 data bytes into cfgBuf
+                bc      parseRxE
+                movwf   temp2
+                longcall CRC8
+                movfw   cfgRxCnt
+                addlw   low(cfgBuf)
+                movwf   FSR
+                bankisel cfgBuf
+                movfw   temp2
+                movwf   INDF
+                incf    cfgRxCnt,f
+                btfss   cfgRxCnt,4      ; 16 bytes received?
+                goto    fWrConfig2
+                pcall   getRxTO         ; crc
+                bc      parseRxE
+                xorwf   crc,w
+                bnz     fWrConfig5      ; crc mismatch: write nothing
+                movfw   cfgBlk
+                andlw   0xf0
+                bnz     parseRxE        ; no such block
+
+                clrf    cfgRxCnt
+fWrConfig3      swapf   cfgBlk,w
+                iorwf   cfgRxCnt,w      ; eeprom address
+                movwf   temp3
+                addlw   -3
+                bnc     fWrConfig4      ; bytes 0..2 are protected
+                movfw   cfgRxCnt
+                addlw   low(cfgBuf)
+                movwf   FSR
+                bankisel cfgBuf
+                movfw   INDF
+                movwf   eeByte
+                movfw   temp3
+                longcall eeRead
+                banksel eeByte
+                xorwf   eeByte,w
+                bz      fWrConfig4      ; unchanged: spare the eeprom
+                movfw   temp3
+                longcall eeWrite
+                banksel cfgRxCnt
+fWrConfig4      incf    cfgRxCnt,f
+                btfss   cfgRxCnt,4
+                goto    fWrConfig3
+
+                clrf    outputLo        ; outputs off, function state cleared
+                clrf    outputHi
+                scall   clearRam2       ; (also clears cfgBuf, which is no longer needed)
+
+fWrConfig5      movlw   0x0f
+                andwf   cfgBlk,f
+                goto    sendCfgBlk
+                ;}
+
+getRxTO         ;{
+; wait for the next received byte, give up after RXTIMEOUT without one
+; out: W = byte and C clear, or C set on timeout; bank 0 selected
+                pcall   getRx
+                bnz     getRxTO1
+                movlw   RXTIMEOUT
+                subwf   rxIdle,w        ; C set when rxIdle >= RXTIMEOUT
+                bnc     getRxTO
+                return
+getRxTO1        clrc
+                return
                 ;}
 
 fCOutput        ;{

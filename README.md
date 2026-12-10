@@ -108,8 +108,10 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 - **COMMAND**: 8-Bit Kommandocode
 - **DEVICE_ID**: Zielgerät (0x01-0xFE, 0xFF = alle bei globalen Kommandos)
 - **DATA**: nur bei einigen Kommandos, Länge durch das Kommando festgelegt
-  (z. B. 2 Byte bei `0x05`/`0x08`, 5 Byte bei `0x09`/`0x0B`, 255 Byte bei `0x0D`)
-- Es gibt **keine Prüfsumme**, keine Wiederholung und keine Kollisionserkennung.
+  (z. B. 2 Byte bei `0x05`/`0x08`, 5 Byte bei `0x09`/`0x0B`, 18 Byte bei `0x0D`/`0x0E`)
+- Nur die Konfigurationsblöcke (`0x0D`/`0x0E`) tragen eine Prüfsumme (CRC8).
+  Sonst gibt es keine Prüfsumme, keine Wiederholung und keine Kollisionserkennung.
+- Ein angefangener Frame oder übersprungene Nutzdaten verfallen nach 50 ms Funkstille.
   Jedes Modul darf jederzeit senden (Flanken-Nachrichten), es gibt keinen Master.
 
 ### Kommando-Kategorien
@@ -187,11 +189,21 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 - **CMDTGET (0x0A)**: RTC Zeit lesen
   - Format: `00 0A ID`
   - Antwort: `00 0B ID SS MM HH DD MM` (aktuelle Zeit)
-- **CMDCGET (0x0C)**: Konfiguration lesen
-  - Format: `00 0C ID`
-  - Antwort: `00 0D ID [255 Config-Bytes]` (komplette EEPROM-Konfiguration)
-- **CMDCSET (0x0E)**: Konfiguration schreiben
-  - Format: `00 0E ID [256 Config-Bytes]` (vollständige EEPROM-Programmierung)
+- **CMDCGET (0x0C)**: einen 16-Byte-Block des EEPROMs lesen
+  - Format: `00 0C ID blk` (blk = 0–15, EEPROM-Adresse blk·16)
+  - Antwort: `00 0D ID blk d0..d15 crc`
+- **CMDCSET (0x0E)**: einen 16-Byte-Block schreiben
+  - Format: `00 0E ID blk d0..d15 crc`
+  - Antwort: `00 0D ID blk d0..d15 crc` mit dem Block, wie er danach gespeichert ist.
+    Bei falscher CRC wird nichts geschrieben; die Antwort zeigt dann den alten Inhalt.
+  - Die Bytes 0–2 (Geräte-ID, gesicherte Ausgänge) werden nie überschrieben.
+  - Nach einem angenommenen Block schaltet das Modul alle Ausgänge aus und
+    verwirft den Zustand der Funktionen (laufende Zeiten).
+- crc = CRC8 Dallas/Maxim (Polynom 0x31, reflektiert) über ID, blk und d0..d15.
+- Werkzeug: `bench/config.py read|write|diff ID [abbild]`. Es schreibt so, dass ein
+  Abbruch die Tabelle leer (Modul inaktiv) statt gemischt zurücklässt.
+- Voraussetzung: alle Module am Bus haben diese Firmware. Ältere Firmware
+  überspringt die Nutzdaten nicht und kann Bytefolgen darin als Kommandos ausführen.
 
 ## Konfigurierbare Betriebsmodi
 

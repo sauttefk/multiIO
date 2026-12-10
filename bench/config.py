@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Konfigurations-EEPROM eines multiIO-Moduls ueber RS485 lesen und schreiben.
+
+Protokoll (Firmware ab Branch config-bus):
+  lesen     00 0C ID blk                 -> 00 0D ID blk d0..d15 crc
+  schreiben 00 0E ID blk d0..d15 crc     -> 00 0D ID blk d0..d15 crc  (Block, wie gespeichert)
+  blk = 0..15 (EEPROM-Adresse blk*16), crc = CRC8 Dallas/Maxim ueber ID, blk, d0..d15.
+  Die Bytes 0..2 (Geraete-ID, gesicherte Ausgaenge) schreibt die Firmware nie.
+  Nach jedem angenommenen Schreibblock schaltet das Modul alle Ausgaenge aus.
+
+Schreibreihenfolge von `write`, damit ein Abbruch keine halbe Tabelle aktiv laesst:
+  1. Block 0 mit Byte 3 = 0 schreiben: Tabelle leer, das Modul fuehrt keine Aktionen aus.
+  2. Die uebrigen geaenderten Bloecke schreiben, jeden pruefen.
+  3. Block 0 mit dem echten Byte 3 schreiben: neue Tabelle aktiv.
+  4. Alles zuruecklesen und vergleichen.
+Bricht die Uebertragung ab, bleibt die Tabelle leer (Modul tut nichts), nie gemischt.
+
+Voraussetzung: Alle Module am Bus haben diese Firmware. Aeltere Firmware ueberspringt
+die Nutzdaten nicht und kann Bytefolgen darin als Kommandos ausfuehren.
+
+Aufruf:
+  config.py read  ID [-o datei.bin]          ganzes EEPROM lesen (hexdump oder Datei)
+  config.py write ID datei.hex|datei.bin     EEPROM-Abbild schreiben (Hex aus gpasm)
+  config.py diff  ID datei.hex|datei.bin     nur vergleichen
+  ID hexadezimal, z. B. 4f
+"""
+import argparse
+import sys
+
+from modetest import Bus, check_host_temp
+
+CGET, CGACK, CSET = 0x0C, 0x0D, 0x0E
+ACTIONBASE = 3          # erstes Byte der Aktionstabelle; 0 = Tabelle leer
+PROTECTED = 3           # Bytes 0..2 schreibt die Firmware nicht
+
+
+def crc8(data, c=0):
+    for b in data:
+        c ^= b
+        for _ in range(8):
+            c = (c >> 1) ^ 0x8C if c & 1 else c >> 1
+    return c
+
+
+class ConfigError(Exception):
+    pass
+
+
+def _answer(dev, blk, r):
+    if len(r) != 21 or r[:4] != bytes([0x00, CGACK, dev, blk]):
+        raise ConfigError("Block %d: Antwort unvollstaendig oder falsch: %s" % (blk, r.hex(" ")))
+    data, crc = r[4:20], r[20]
+    if crc8(bytes([dev, blk]) + data) != crc:
+        raise ConfigError("Block %d: CRC der Antwort falsch" % blk)
+    return data
+
+
+def read_block(bus, dev, blk, tries=3):
+    for i in range(tries):
+        try:
+            return _answer(dev, blk, bus.xfer([0x00, CGET, dev, blk], 21, 0.3))
+        except ConfigError:
+            if i == tries - 1:
+                raise
+
+
+def write_block(bus, dev, blk, data, tries=3):
+    """Block schreiben; liefert den gespeicherten Block. Fehler, wenn er abweicht."""
+    data = bytes(data)
+    assert len(data) == 16
+    frame = bytes([0x00, CSET, dev, blk]) + data + bytes([crc8(bytes([dev, blk]) + data)])
+    lo = PROTECTED if blk == 0 else 0
+    for i in range(tries):
+        try:
+            got = _answer(dev, blk, bus.xfer(frame, 21, 0.5))
+            if got[lo:] != data[lo:]:
+                raise ConfigError("Block %d: gespeichert %s, erwartet %s" % (blk, got.hex(), data.hex()))
+            return got
+        except ConfigError:
+            if i == tries - 1:
+                raise
+
+
+def read_all(bus, dev):
+    return b"".join(read_block(bus, dev, b) for b in range(16))
+
+
+def load_image(path):
+    """256-Byte-EEPROM-Abbild aus einer gpasm-Hexdatei (0x2100..) oder einer Binaerdatei."""
+    if not path.lower().endswith(".hex"):
+        img = open(path, "rb").read()
+        if len(img) != 256:
+            raise SystemExit("%s: %d Byte, erwartet 256" % (path, len(img)))
+        return img
+    img = bytearray([0xFF] * 256)
+    base = 0
+    for line in open(path):
+        line = line.strip()
+        if not line.startswith(":"):
+            continue
+        n, addr, typ = int(line[1:3], 16), int(line[3:7], 16), int(line[7:9], 16)
+        data = bytes.fromhex(line[9:9 + 2 * n])
+        if typ == 4:
+            base = int.from_bytes(data, "big") << 16
+        elif typ == 0:
+            for i, b in enumerate(data):
+                a = base + addr + i
+                if 0x4200 <= a < 0x4400 and a % 2 == 0:   # EEPROM: Wortadresse 0x2100, Low-Byte
+                    img[(a - 0x4200) // 2] = b
+    return bytes(img)
+
+
+def changed_blocks(cur, new):
+    out = []
+    for b in range(16):
+        lo = PROTECTED if b == 0 else 0
+        if cur[b * 16 + lo:b * 16 + 16] != new[b * 16 + lo:b * 16 + 16]:
+            out.append(b)
+    return out
+
+
+def write_image(bus, dev, new, log=print):
+    cur = read_all(bus, dev)
+    todo = changed_blocks(cur, new)
+    if not todo:
+        log("keine Aenderung")
+        return cur
+    log("zu schreiben: Bloecke %s" % todo)
+    blk0 = bytearray(cur[:16])
+    blk0[PROTECTED:] = new[PROTECTED:16]
+    others = [b for b in todo if b != 0]
+    if others:
+        off = bytearray(blk0)
+        off[ACTIONBASE] = 0
+        write_block(bus, dev, 0, off)
+        log("Tabelle deaktiviert")
+        for b in others:
+            write_block(bus, dev, b, new[b * 16:b * 16 + 16])
+            log("Block %2d geschrieben" % b)
+    write_block(bus, dev, 0, blk0)
+    log("Block  0 geschrieben, Tabelle aktiv")
+    final = read_all(bus, dev)
+    left = changed_blocks(final, new)
+    if left:
+        raise ConfigError("nach dem Schreiben weichen Bloecke %s ab" % left)
+    log("zurueckgelesen: identisch")
+    return final
+
+
+def hexdump(img):
+    for a in range(0, len(img), 16):
+        print("%02x: %s" % (a, img[a:a + 16].hex(" ")))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["read", "write", "diff"])
+    ap.add_argument("id", type=lambda s: int(s, 16))
+    ap.add_argument("image", nargs="?")
+    ap.add_argument("-o", "--out")
+    ap.add_argument("--port", default="/dev/ttyUSB0")
+    args = ap.parse_args()
+    check_host_temp(70)
+    bus = Bus(args.port)
+    try:
+        if args.cmd == "read":
+            img = read_all(bus, args.id)
+            if args.out:
+                open(args.out, "wb").write(img)
+            else:
+                hexdump(img)
+        else:
+            if not args.image:
+                raise SystemExit("Abbild fehlt")
+            new = load_image(args.image)
+            if args.cmd == "diff":
+                d = changed_blocks(read_all(bus, args.id), new)
+                print("abweichende Bloecke: %s" % (d or "keine"))
+                sys.exit(1 if d else 0)
+            write_image(bus, args.id, new)
+    except ConfigError as e:
+        raise SystemExit("Fehler: %s" % e)
+
+
+if __name__ == "__main__":
+    main()

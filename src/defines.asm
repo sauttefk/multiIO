@@ -74,9 +74,14 @@ DEFINES         ;{
 #define CMDTGET     0x0A ;| 0x0A  | ID    |       |       |  ok  | read time of device ID
 #define CMDTGACK    0x0B ;| 0x0B  | ID    |       |       |  ok  | 5 bytes read time answer
 
-#define CMDCGET     0x0C ;| 0x0C  | ID    |       |       |  ok  | read configuration of device ID
-#define CMDCGACK    0x0D ;| 0x0D  | ID    |       |       |  ok  | 255 bytes read configuration answer
-#define CMDCSET     0x0E ;| 0x0E  | ID    |       |       |  ok  | 256 bytes write configuration of device ID
+#define CMDCGET     0x0C ;| 0x0C  | ID    | blk   |       |  ok  | read eeprom block blk (0..15) of device ID
+#define CMDCGACK    0x0D ;| 0x0D  | ID    | blk   | 16+1  |  ok  | answer: 16 eeprom bytes and crc
+#define CMDCSET     0x0E ;| 0x0E  | ID    | blk   | 16+1  |  ok  | write eeprom block blk, 16 bytes and crc,
+                         ;|       |       |       |       |      | answered with CMDCGACK of the stored block
+                         ; crc = CRC8 (Dallas/Maxim) over ID, blk and the 16 data bytes.
+                         ; eeprom bytes 0..2 (device ID, saved outputs) are never written.
+#define CFGBLKSKIP  .18  ; bytes after ID in CMDCGACK/CMDCSET: blk, 16 data, crc
+#define RXTIMEOUT   .25  ; silent gap (2 ms ticks) after which an incomplete frame is dropped
 #define CMDNEEDCFG  0x0F ;| 0x0F  | 0xFF  |       |       |      | need config (after pressing key)
 
 #define CMDPEDGE    0x10 ;| 0x1Y  | ID    |       |       |  ok  | positive edge on input Y on device ID
