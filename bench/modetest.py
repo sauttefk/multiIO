@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Bench-Test der Aktionstabellen 0x4f/0x4e ueber den RS485-Bus.
+
+Aufbau: zwei multiIO-Module am Bus, Modul A mit Tabelle 0x4f, Modul B mit 0x4e,
+beide 38400 Baud. Der Host sendet Flanken-Nachrichten (00 1Y 4f / 00 2Y 4f) im
+Namen von 0x4f, als waeren die Eingaenge von Modul A betaetigt worden, und liest
+danach die Ausgangsregister beider Module (00 07 ID -> 00 08 ID lo hi).
+
+Geprueft wird nur die Registerebene: Die Ausgangstreiber und der Eingangspfad
+(Optokoppler, eigene Flanken-Nachricht, Echo) werden nicht beruehrt.
+
+Erwartungswerte sind aus src/functions.asm und der Tabelle in src/parameter.asm
+abgeleitet. Zeitbasis: 1-ms-Tick, Verzoegerung = Wert << (Vorteiler + 4).
+Die Module muessen frisch eingeschaltet sein (alle Ausgaenge 0).
+
+Aufruf:  modetest.py [--port /dev/ttyUSB0] [--quick]
+  --quick  ueberspringt die Langzeitpruefung (T3 = 66 s bei Jalousie/Fenster/Markise)
+"""
+import argparse
+import sys
+import time
+
+import serial
+
+DEV_A, DEV_B = 0x4F, 0x4E
+
+
+class Bus:
+    def __init__(self, port):
+        self.s = serial.Serial(port, 38400, timeout=0.01)
+
+    def xfer(self, frame, answer=0, timeout=0.15):
+        """Frame senden, eigenes Echo pruefen, bis zu `answer` Antwortbytes lesen."""
+        frame = bytes(frame)
+        self.s.reset_input_buffer()
+        self.s.write(frame)
+        self.s.flush()
+        want = len(frame) + answer
+        rx = b""
+        end = time.time() + timeout
+        while time.time() < end and len(rx) < want:
+            rx += self.s.read(want - len(rx))
+        if rx[:len(frame)] != frame:
+            raise RuntimeError("Echo fehlt oder verfaelscht: %s" % rx.hex(" "))
+        return rx[len(frame):]
+
+    def outputs(self, dev):
+        r = self.xfer([0x00, 0x07, dev], answer=5)
+        if len(r) == 5 and r[:3] == bytes([0x00, 0x08, dev]):
+            return r[3] | (r[4] << 8)
+        return None
+
+    def edge(self, pos, inp):
+        self.xfer([0x00, (0x10 if pos else 0x20) | inp, DEV_A])
+
+
+class Test:
+    def __init__(self, bus):
+        self.bus = bus
+        self.t0 = time.time()
+        self.b_model = 0          # Modul B: Toggle Ausgang 15-n bei pos. Flanke an Eingang n
+        self.fails = 0
+        self.steps = 0
+
+    def press(self, inp):
+        self.bus.edge(True, inp)
+        self.b_model ^= 1 << (15 - inp)
+
+    def release(self, inp):
+        self.bus.edge(False, inp)
+
+    def tap(self, inp):
+        self.press(inp)
+        self.release(inp)
+
+    def at(self, t_ref, seconds):
+        time.sleep(max(0.0, t_ref + seconds - time.time()))
+
+    def check(self, label, exp_a, exp_b=None):
+        exp_b = self.b_model if exp_b is None else exp_b
+        a, b = self.bus.outputs(DEV_A), self.bus.outputs(DEV_B)
+        ok = a == exp_a and b == exp_b
+        self.steps += 1
+        self.fails += not ok
+        f = lambda v: "----" if v is None else "%04x" % v
+        print("%6.1fs %-46s A=%s (soll %04x)  B=%s (soll %04x)  %s" % (
+            time.time() - self.t0, label, f(a), exp_a, f(b), exp_b, "ok" if ok else "ABWEICHUNG"),
+            flush=True)
+        return ok
+
+
+def run(t, quick):
+    t.check("Start (frisch eingeschaltet)", 0x0000, 0x0000)
+
+    print("-- Passthrough: Eingang 0 -> Ausgang 0")
+    t.press(0); t.check("Eingang 0 gedrueckt", 0x0001)
+    t.release(0); t.check("Eingang 0 losgelassen", 0x0000)
+
+    print("-- Toggle: Eingang 3 -> Ausgang 5")
+    t.press(3); t.check("Eingang 3 gedrueckt", 0x0020)
+    t.release(3); t.check("Eingang 3 losgelassen", 0x0020)
+    t.tap(3); t.check("Eingang 3 erneut", 0x0000)
+
+    print("-- Blinker: Eingang 2 -> Ausgang 2 (je 5,1 s an/aus); Toggle Eingang 2 -> Ausgang 4")
+    t.press(2); tp = time.time(); t.check("Eingang 2 gedrueckt", 0x0014)
+    t.at(tp, 7.5); t.check("7,5 s gehalten (Aus-Phase)", 0x0010)
+    t.at(tp, 12.5); t.check("12,5 s gehalten (wieder an)", 0x0014)
+    t.release(2); t.check("Eingang 2 losgelassen: Blinker aus", 0x0010)
+    t.tap(2); t.check("Eingang 2 erneut: Ausgang 4 aus", 0x0000)
+
+    print("-- Timer: Eingang 1 -> Ausgang 1 (20,5 s); Toggle mit Zeit Eingang 1 -> Ausgang 3 (16,4 s)")
+    t.tap(1); tp = time.time(); t.check("Eingang 1 getippt", 0x000A)
+    t.at(tp, 14.0); t.check("nach 14 s", 0x000A)
+    t.at(tp, 18.5); t.check("nach 18,5 s: Ausgang 3 aus", 0x0002)
+    t.at(tp, 22.5); t.check("nach 22,5 s: Ausgang 1 aus", 0x0000)
+
+    print("-- Toggle dual: Eingang 4 -> Ausgaenge 4+5 (ohne Zeit)")
+    t.tap(4); t.check("Eingang 4 getippt", 0x0030)
+    t.tap(4); t.check("Eingang 4 erneut", 0x0000)
+
+    print("-- Toggle dual mit Zeit: Eingang 5 -> Ausgaenge 4+5 (8,2 s)")
+    t.tap(5); tp = time.time(); t.check("Eingang 5 getippt", 0x0030)
+    t.at(tp, 6.5); t.check("nach 6,5 s", 0x0030)
+    t.at(tp, 10.0); t.check("nach 10 s: beide aus", 0x0000)
+
+    print("-- Zweistufig: Eingang 6 -> Ausgang 6, gehalten > 0,5 s auch Ausgang 7")
+    t.tap(6); t.check("Eingang 6 kurz getippt", 0x0040)
+    t.tap(6); t.check("Eingang 6 erneut: aus", 0x0000)
+    t.press(6); tp = time.time(); t.at(tp, 1.5); t.check("Eingang 6 1,5 s gehalten", 0x00C0)
+    t.release(6); t.check("losgelassen", 0x00C0)
+    t.tap(6); t.check("Eingang 6 erneut: beide aus", 0x0000)
+
+    print("-- Toggle mit Zeit: Eingang 13 -> Ausgang 12 (8,2 s), Eingang 12 -> Ausgang 12 (16,4 s)")
+    t.tap(13); tp = time.time(); t.check("Eingang 13 getippt", 0x1000)
+    t.at(tp, 6.5); t.check("nach 6,5 s", 0x1000)
+    t.at(tp, 10.0); t.check("nach 10 s: aus", 0x0000)
+    t.tap(12); t.check("Eingang 12 getippt", 0x1000)
+    t.tap(12); t.check("Eingang 12 erneut: aus", 0x0000)
+
+    # Jalousie, Fenster: Tippen = fahren solange gedrueckt; > 2 s halten = 0,5 s Pause,
+    # dann selbsthaltend fuer T3 = 66 s. Markise: jeder Druck startet bzw. stoppt (T3 = 66 s).
+    print("-- Jalousie: Ausgang 8 = Motor, Ausgang 9 = Richtung; Eingang 9 = auf, Eingang 8 = ab")
+    t.press(9); t.check("Eingang 9 gedrueckt: auf", 0x0100)
+    t.release(9); t.check("losgelassen: Stopp", 0x0000)
+    time.sleep(0.3)
+    t.press(8); tp = time.time(); t.check("Eingang 8 gedrueckt: ab", 0x0300)
+    t.at(tp, 2.3); t.check("2,3 s gehalten: Pause", 0x0200)
+    t.at(tp, 3.0); t.check("3,0 s gehalten: selbsthaltend", 0x0300)
+    t.release(8); t.check("losgelassen: faehrt weiter", 0x0300)
+    t.tap(8); t.check("Eingang 8 erneut: Stopp", 0x0000)
+    time.sleep(0.3)
+
+    print("-- Fenster: Ausgang 10 = auf, Ausgang 11 = zu; Eingang 11 = auf, Eingang 10 = zu")
+    t.press(11); t.check("Eingang 11 gedrueckt: auf", 0x0400)
+    t.release(11); t.check("losgelassen: Stopp", 0x0000)
+    time.sleep(0.7)
+    t.press(10); tp = time.time(); t.check("Eingang 10 gedrueckt: zu", 0x0800)
+    t.at(tp, 2.3); t.check("2,3 s gehalten: Pause", 0x0000)
+    t.at(tp, 3.0); t.check("3,0 s gehalten: selbsthaltend", 0x0800)
+    t.release(10); t.check("losgelassen: faehrt weiter", 0x0800)
+    t.tap(10); t.check("Eingang 10 erneut: Stopp", 0x0000)
+    time.sleep(0.7)
+
+    print("-- Markise: Ausgang 14 = Motor, Ausgang 15 = Richtung; Eingang 15 = zu, Eingang 14 = auf")
+    t.tap(15); t.check("Eingang 15 getippt: zu, selbsthaltend", 0x4000)
+    t.tap(15); t.check("Eingang 15 erneut: Stopp", 0x0000)
+    time.sleep(0.3)
+    t.tap(14); t.check("Eingang 14 getippt: auf", 0xC000)
+    t.tap(14); t.check("Eingang 14 erneut: Stopp", 0x0000)
+    time.sleep(0.7)
+
+    if quick:
+        return
+    print("-- Langzeit: Jalousie ab, Fenster zu, Markise auf gleichzeitig; Abschaltung nach T3 = 66 s")
+    t.press(8); t.press(10); t.tap(14); tp = time.time()
+    t.at(tp, 3.0); t.release(8); t.release(10)
+    t.check("alle drei laufen", 0xCB00)
+    t.at(tp, 62.0); t.check("nach 62 s: laufen noch", 0xCB00)
+    t.at(tp, 72.0); t.check("nach 72 s: alle aus", 0x0000)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", default="/dev/ttyUSB0")
+    ap.add_argument("--quick", action="store_true")
+    args = ap.parse_args()
+    t = Test(Bus(args.port))
+    try:
+        run(t, args.quick)
+    finally:
+        print("ERGEBNIS: %d Schritte, %s" % (t.steps, "alle wie erwartet" if not t.fails else "%d Abweichung(en)" % t.fails))
+    sys.exit(1 if t.fails else 0)
+
+
+if __name__ == "__main__":
+    main()

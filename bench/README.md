@@ -1,0 +1,62 @@
+# Bench-Test (HIL) für multiIO
+
+Werkzeuge für den Testaufbau mit zwei multiIO-Modulen an einem Linux-Host
+(erprobt auf Orange Pi Zero mit Armbian, Dezember 2026).
+
+## Aufbau
+
+| Teil | Anschluss | Rolle |
+|---|---|---|
+| Modul A | PICkit 3 (Scripting-Firmware 2.32.04) | Tabelle `0x4f`: alle Funktionsmodi auf eigenen Eingängen |
+| Modul B | PICkit 2 (Firmware 2.32.00) | Tabelle `0x4e`: Toggle Ausgang 15−n bei Eingang n von `0x4f` |
+| RS485-Adapter | FTDI „USB TO RS-422/485“, `/dev/ttyUSB0` | Bus, 38400 8N1, liefert das eigene Echo zurück |
+
+Die 5-V-Versorgung beider Module ist im Aufbau verbunden: Schaltet ein PICkit
+VDD ein, laufen beide Module. Immer nur ein PICkit einschalten. Der Host
+braucht ein ausreichend starkes Netzteil; mit einem schwachen ist er beim
+Auslesen hart ausgefallen.
+
+## Werkzeuge
+
+- `pk2cmd` 1.27.03 aus <https://github.com/jaka-fi/pk2cmd> (`make linux`).
+  Die PICkit-3-Scripting-Firmware lässt sich damit nicht aufspielen; dafür
+  PICkitminus unter Windows verwenden.
+- `gpasm` (gputils 1.5.2), `python3-serial`, `python3-usb`.
+
+## Programmieren und auslesen
+
+Das PICkit muss das Modul versorgen und „VPP zuerst“ verwenden (`-X`); mit
+Fremdversorgung (`-W`) liest es die ID `0000`.
+
+```sh
+pk2cmd -SBUR142163742 -PPIC16F946 -X -I                       # ID lesen (1460)
+pk2cmd -SBUR142163742 -PPIC16F946 -X -GFabzug.hex             # alles auslesen
+pk2cmd -SBUR142163742 -PPIC16F946 -X -Fbuild/multiIO.hex -M   # löschen, schreiben, prüfen
+pk2cmd -SBUR142163742 -PPIC16F946 -X -I -T -R                 # Versorgung an, Modul läuft
+pk2cmd -SBUR142163742 -PPIC16F946 -X -I                       # Versorgung aus
+```
+
+Für Modul B `-Spickit2sautter` statt `-SBUR142163742`.
+
+## Skripte
+
+- `modetest.py` – sendet Flanken im Namen von `0x4f` und prüft die
+  Ausgangsregister beider Module gegen die Erwartung aus `src/functions.asm`.
+  Deckt Passthrough, Toggle (mit und ohne Zeit), Toggle dual, Zweistufig,
+  Timer, Blinker, Jalousie, Fenster und Markise ab; dauert rund 2,5 min
+  (`--quick`: ohne die 66-s-Langzeitprüfung). Module vorher frisch einschalten.
+  Geprüft wird nur die Registerebene, nicht die Ausgangstreiber und nicht der
+  Eingangspfad über die Optokoppler.
+- `bus.py BAUD SEKUNDEN [hex …]` – mithören bzw. einen Frame senden,
+  z. B. `bus.py 38400 1 00 04 4f` (Poll).
+- `bustime.py BAUD N` – misst die tatsächliche Sendedauer über das eigene Echo.
+- `pk3volt.py` – liest Spannungen und Status des PICkit 3 (Scripting-Firmware).
+
+## Abzüge (`dumps/`)
+
+Zustand der beiden Module vor dem ersten Schreibzugriff (2026-12-10):
+
+- `bench1-0x4e-115200-2026-12-10.hex` – Modul A: Gerät `0x4e`, Programmstand
+  vor Commit 2aaaf32 („new inverted blink mode“), 115200 Baud.
+- `bench2-0x4e-38400-2026-12-10.hex` – Modul B: wortgleich mit dem Build von
+  Commit 708897f für `0x4e`.
