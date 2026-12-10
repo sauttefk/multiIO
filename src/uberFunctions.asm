@@ -227,6 +227,9 @@ putCrc          movwf   temp2           ; send W and add it to crc (bank 0 selec
 fWrConfig       ;{
 ; 00 0E ID blk d0..d15 crc -> 00 0D ID blk d0..d15 crc (block as stored)
 ; A block with a wrong crc is not written; the answer then shows the old content.
+; While the table is active (eeprom byte 3 != 0) only block 0 with byte 3 = 0 is
+; accepted: it stops the evaluation of the table until block 0 is written again
+; with the real byte 3, so a half-written table is never evaluated.
 ; After a write all outputs are switched off and the function state is cleared,
 ; because timers of the old table do not fit the new one.
                 movfw   rxByte2
@@ -266,7 +269,19 @@ fWrConfig2      pcall   getRxTO         ; 16 data bytes into cfgBuf
                 andlw   0xf0
                 bnz     parseRxE        ; no such block
 
-                clrf    cfgRxCnt
+                movlw   actionbase      ; table active (first mode byte != 0)?
+                longcall eeRead
+                banksel cfgBlk
+                iorlw   0
+                bz      fWrConfig2a     ; inactive: every block may be written
+                movfw   cfgBlk          ; active: only block 0 with byte 3 = 0,
+                bnz     fWrConfig5      ; which deactivates the table first;
+                banksel cfgBuf          ; anything else is refused (answer shows
+                movfw   cfgBuf+actionbase ; the unchanged block)
+                banksel cfgBlk
+                bnz     fWrConfig5
+
+fWrConfig2a     clrf    cfgRxCnt
 fWrConfig3      swapf   cfgBlk,w
                 iorwf   cfgRxCnt,w      ; eeprom address
                 movwf   temp3

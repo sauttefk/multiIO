@@ -6,6 +6,7 @@ Protokoll (Firmware ab Branch config-bus):
   schreiben 00 0E ID blk d0..d15 crc     -> 00 0D ID blk d0..d15 crc  (Block, wie gespeichert)
   blk = 0..15 (EEPROM-Adresse blk*16), crc = CRC8 Dallas/Maxim ueber ID, blk, d0..d15.
   Die Bytes 0..2 (Geraete-ID, gesicherte Ausgaenge) schreibt die Firmware nie.
+  Bei aktiver Tabelle (Byte 3 != 0) nimmt die Firmware nur Block 0 mit Byte 3 = 0 an.
   Nach jedem angenommenen Schreibblock schaltet das Modul alle Ausgaenge aus.
 
 Schreibreihenfolge von `write`, damit ein Abbruch keine halbe Tabelle aktiv laesst:
@@ -26,6 +27,7 @@ Aufruf:
 """
 import argparse
 import sys
+import time
 
 from modetest import Bus, check_host_temp
 
@@ -59,9 +61,10 @@ def read_block(bus, dev, blk, tries=3):
     for i in range(tries):
         try:
             return _answer(dev, blk, bus.xfer([0x00, CGET, dev, blk], 21, 0.3))
-        except ConfigError:
+        except (ConfigError, RuntimeError) as e:   # RuntimeError: Echo gestoert (Kollision)
             if i == tries - 1:
-                raise
+                raise ConfigError(str(e))
+            time.sleep(0.05)
 
 
 def write_block(bus, dev, blk, data, tries=3):
@@ -76,9 +79,10 @@ def write_block(bus, dev, blk, data, tries=3):
             if got[lo:] != data[lo:]:
                 raise ConfigError("Block %d: gespeichert %s, erwartet %s" % (blk, got.hex(), data.hex()))
             return got
-        except ConfigError:
+        except (ConfigError, RuntimeError) as e:   # RuntimeError: Echo gestoert (Kollision)
             if i == tries - 1:
-                raise
+                raise ConfigError(str(e))
+            time.sleep(0.05)
 
 
 def read_all(bus, dev):
@@ -129,16 +133,17 @@ def write_image(bus, dev, new, log=print):
     blk0 = bytearray(cur[:16])
     blk0[PROTECTED:] = new[PROTECTED:16]
     others = [b for b in todo if b != 0]
-    if others:
-        off = bytearray(blk0)
-        off[ACTIONBASE] = 0
-        write_block(bus, dev, 0, off)
-        log("Tabelle deaktiviert")
-        for b in others:
-            write_block(bus, dev, b, new[b * 16:b * 16 + 16])
-            log("Block %2d geschrieben" % b)
+    # Tabelle immer zuerst abschalten: Die Firmware nimmt bei aktiver Tabelle nur Block 0
+    # mit Byte 3 = 0 an und schreibt aufsteigend, Byte 3 = 0 landet also zuerst.
+    off = bytearray(blk0)
+    off[ACTIONBASE] = 0
+    write_block(bus, dev, 0, off)
+    log("Tabelle deaktiviert")
+    for b in others:
+        write_block(bus, dev, b, new[b * 16:b * 16 + 16])
+        log("Block %2d geschrieben" % b)
     write_block(bus, dev, 0, blk0)
-    log("Block  0 geschrieben, Tabelle aktiv")
+    log("Block  0 geschrieben, Tabelle %s" % ("aktiv" if blk0[ACTIONBASE] else "leer"))
     final = read_all(bus, dev)
     left = changed_blocks(final, new)
     if left:
@@ -179,7 +184,11 @@ def main():
                 sys.exit(1 if d else 0)
             write_image(bus, args.id, new)
     except ConfigError as e:
-        raise SystemExit("Fehler: %s" % e)
+        msg = "Fehler: %s" % e
+        if args.cmd == "write":
+            msg += ("\nDie Tabelle kann jetzt deaktiviert sein (Byte 3 = 0, Modul inaktiv)."
+                    "\nDenselben write-Aufruf wiederholen, er setzt fort.")
+        raise SystemExit(msg)
 
 
 if __name__ == "__main__":

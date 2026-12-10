@@ -100,6 +100,15 @@ def run(bus, c):
     #    00 94 4f (A Ausgang 4 setzen). A darf nichts davon ausfuehren.
     blk = 15
     old = img_b[blk * 16:blk * 16 + 16]
+    probe = bytes([0x5A] * 16)
+    r = raw(bus, [0x00, 0x0E, B, blk] + list(probe) + [config.crc8(bytes([B, blk]) + probe)], 0.4)
+    c("aktive Tabelle: Schreiben von Block 15 abgelehnt", len(r) == 21 and r[4:20] == old, r.hex(" "))
+    act = bytearray(img_b[:16]); act[4] ^= 0xFF
+    r = raw(bus, [0x00, 0x0E, B, 0] + list(act) + [config.crc8(bytes([B, 0]) + act)], 0.4)
+    c("aktive Tabelle: Block 0 mit Byte 3 != 0 abgelehnt", len(r) == 21 and r[4:20] == img_b[:16], r.hex(" "))
+    off = bytearray(img_b[:16]); off[3] = 0
+    config.write_block(bus, B, 0, off)
+    c("Block 0 mit Byte 3 = 0 schaltet die Tabelle ab", config.read_block(bus, B, 0)[3] == 0)
     evil = bytes([0x00, 0x04, A, 0x00, 0x13, A, 0x00, 0x94, A, 0x00, 0x23, A, 0x00, 0x04, A, 0x55])
     r = raw(bus, [0x00, 0x0E, B, blk] + list(evil) + [config.crc8(bytes([B, blk]) + evil)], 0.4)
     c("Schreibblock: Antwort ist der gespeicherte Block", len(r) == 21 and r[4:20] == evil, r.hex(" "))
@@ -119,7 +128,7 @@ def run(bus, c):
     c("abgebrochener Schreibframe: Block unveraendert", config.read_block(bus, B, blk) == evil)
 
     # 9. Block 0: Bytes 0..2 (ID, Ausgaenge) sind geschuetzt.
-    blk0 = bytearray(img_b[:16])
+    blk0 = bytearray(off)
     blk0[0], blk0[1], blk0[2] = 0x01, 0xFF, 0xFF
     got = config.write_block(bus, B, 0, blk0)
     c("Geraete-ID und gesicherte Ausgaenge nicht ueberschreibbar", got[:3] == img_b[:3], got[:3].hex())

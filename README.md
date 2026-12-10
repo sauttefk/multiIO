@@ -197,6 +197,9 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
   - Antwort: `00 0D ID blk d0..d15 crc` mit dem Block, wie er danach gespeichert ist.
     Bei falscher CRC wird nichts geschrieben; die Antwort zeigt dann den alten Inhalt.
   - Die Bytes 0–2 (Geräte-ID, gesicherte Ausgänge) werden nie überschrieben.
+  - Solange die Tabelle aktiv ist (Byte 3 ≠ 0), nimmt das Modul nur Block 0 mit
+    Byte 3 = 0 an. Das hält die Auswertung der Tabelle an, bis Block 0 zuletzt mit
+    dem echten Byte 3 geschrieben wird; eine halb geschriebene Tabelle wird nie ausgewertet.
   - Nach einem angenommenen Block schaltet das Modul alle Ausgänge aus und
     verwirft den Zustand der Funktionen (laufende Zeiten).
 - crc = CRC8 Dallas/Maxim (Polynom 0x31, reflektiert) über ID, blk und d0..d15.
