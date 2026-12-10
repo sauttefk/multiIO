@@ -1,8 +1,5 @@
 # Makefile - use gpasm/gplink (gputils) to assemble PIC16F946 project
 # Replace NetBeans/MPASM workflow with gpasm/gplink.
-#
-# Note: Initial "multiIO.o: No such file or directory" error is cosmetic -
-# make evaluates dependencies before executing rules. Build completes successfully.
 
 AS := gpasm
 LD := gplink
@@ -15,14 +12,14 @@ OBJ := $(ASM:.asm=.o)
 HEX := build/multiIO.device$(DEVICE_ID).hex
 LST := $(ASM:.asm=.lst)
 
-.PHONY: all build clean lst help
+.PHONY: all build clean lst help all-devices
 .NOTPARALLEL:
 
 all: build
 
 build: $(HEX)
 
-$(HEX): $(ASM)
+$(HEX): $(ASM) $(wildcard src/*.asm) $(wildcard inc/*.inc)
 	@mkdir -p build
 	$(AS) -p $(PART) -w 2 -D device=$(DEVICE_ID) -I inc -I src -o build/multiIO $<
 	@mv build/multiIO.hex $(HEX)
@@ -47,4 +44,4 @@ help:
 	@echo "  make all-devices  - Build hex files for all device IDs"
 
 all-devices:
-	@./build-all.sh
+	@./makeAllDevices.sh

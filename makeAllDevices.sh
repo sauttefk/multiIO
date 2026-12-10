@@ -30,6 +30,8 @@ fi
 echo "Building multiIO firmware for all device variants..."
 echo "=================================================="
 
+FAILED=0
+
 # Clean any existing files first
 make clean
 
@@ -40,12 +42,14 @@ for device in "${DEVICES[@]}"; do
     echo -n "Building device 0x${device}... "
     
     # Build the firmware with device ID passed to gpasm
-    if gpasm -p 16F946 -w 2 -D device=0x${device} -I inc -I src -o build/multiIO src/main.asm > /dev/null 2>&1; then
+    if gpasm -p 16F946 -w 2 -D device=0x${device} -I inc -I src -o build/multiIO src/main.asm > build/gpasm.log 2>&1; then
         # Copy hex file to build directory with device-specific name
         cp build/multiIO.hex "build/multiIO.device0x${device}.hex"
         echo "✓"
     else
         echo "✗ FAILED"
+        cat build/gpasm.log
+        FAILED=$((FAILED + 1))
     fi
     
     # Clean up for next build
@@ -55,3 +59,9 @@ done
 echo "=================================================="
 echo "Build complete! Generated files:"
 ls -la build/multiIO.device0x*.hex
+rm -f build/gpasm.log
+
+if [ "$FAILED" -ne 0 ]; then
+    echo "$FAILED device build(s) FAILED"
+    exit 1
+fi

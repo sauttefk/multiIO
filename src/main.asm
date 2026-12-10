@@ -383,7 +383,7 @@ endless         goto    parseRx         ;}
 
 #include        "dispatch.asm"
 #include        "functions.asm"
-#include        "uberfunctions.asm"
+#include        "uberFunctions.asm"
 #include        "serial.asm"
 #include        "utils.asm"
 #include        "eeprom.asm"
