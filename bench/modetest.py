@@ -101,10 +101,11 @@ def run(t, quick):
     t.release(3); t.check("Eingang 3 losgelassen", 0x0020)
     t.tap(3); t.check("Eingang 3 erneut", 0x0000)
 
-    print("-- Blinker: Eingang 2 -> Ausgang 2 (je 5,1 s an/aus); Toggle Eingang 2 -> Ausgang 4")
+    print("-- Blinker: Eingang 2 -> Ausgang 2 (je 0,512 s an/aus); Toggle Eingang 2 -> Ausgang 4")
     t.press(2); tp = time.time(); t.check("Eingang 2 gedrueckt", 0x0014)
-    t.at(tp, 7.5); t.check("7,5 s gehalten (Aus-Phase)", 0x0010)
-    t.at(tp, 12.5); t.check("12,5 s gehalten (wieder an)", 0x0014)
+    for k in range(1, 7):           # Mitte jeder Halbperiode
+        t.at(tp, (k + 0.5) * 0.512)
+        t.check("%.2f s gehalten (%s)" % ((k + 0.5) * 0.512, "aus" if k % 2 else "an"), 0x0010 if k % 2 else 0x0014)
     t.release(2); t.check("Eingang 2 losgelassen: Blinker aus", 0x0010)
     t.tap(2); t.check("Eingang 2 erneut: Ausgang 4 aus", 0x0000)
 
