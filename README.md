@@ -10,7 +10,7 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 
 #### Zentraleinheit
 - **IC1**: PIC16F946 - 64-Pin Mikrocontroller
-  - 8K words (14-Bit) Flash-Speicher, 368 Bytes RAM, 256B EEPROM
+  - 8K words (14-Bit) Flash-Speicher, 336 Bytes RAM, 256B EEPROM
   - Interner Oszillator mit präziser OSCTUNE-Kalibrierung (7.3-8.3 MHz)
   - Unterstützt 38.4k/57.6k/115.2k bps durch Frequenzanpassung
   - Alle 16 Ausgänge und 16 Eingänge voll ausgenutzt
@@ -101,14 +101,16 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 
 ### Nachrichtenformat
 ```
-[STARTBYTE] [COMMAND] [DEVICE_ID] [DATA...] [CHECKSUM]
+[STARTBYTE] [COMMAND] [DEVICE_ID] [DATA...]
 ```
 
 - **STARTBYTE (0x00)**: Markiert Nachrichtenbeginn
 - **COMMAND**: 8-Bit Kommandocode
-- **DEVICE_ID**: Zielgerät (0x01-0xFF)
-- **DATA**: Variable Nutzlast (0-254 Bytes)
-- **CHECKSUM**: XOR-Prüfsumme aller Bytes
+- **DEVICE_ID**: Zielgerät (0x01-0xFE, 0xFF = alle bei globalen Kommandos)
+- **DATA**: nur bei einigen Kommandos, Länge durch das Kommando festgelegt
+  (z. B. 2 Byte bei `0x05`/`0x08`, 5 Byte bei `0x09`/`0x0B`, 255 Byte bei `0x0D`)
+- Es gibt **keine Prüfsumme**, keine Wiederholung und keine Kollisionserkennung.
+  Jedes Modul darf jederzeit senden (Flanken-Nachrichten), es gibt keinen Master.
 
 ### Kommando-Kategorien
 
@@ -300,7 +302,7 @@ endif
 
 #### Build-Prozess Mechanismus
 ```bash
-# build-all.sh kompiliert 19× die gleiche Firmware:
+# makeAllDevices.sh kompiliert 19× die gleiche Firmware:
 gpasm -D device=0x01 -o build/multiIO src/main.asm  # → multiIO.device0x01.hex
 gpasm -D device=0x02 -o build/multiIO src/main.asm  # → multiIO.device0x02.hex
 gpasm -D device=0x03 -o build/multiIO src/main.asm  # → multiIO.device0x03.hex
@@ -403,7 +405,8 @@ multiIO/
   inc/           # Include-Dateien (.inc)
   build/         # Build-Artefakte (wird automatisch erstellt)
   Makefile       # Build-Konfiguration
-  build-all.sh   # Skript zum Erstellen aller Device-Varianten
+  makeAllDevices.sh  # Skript zum Erstellen aller Device-Varianten
+  bench/         # Bench-Test (HIL) mit zwei Modulen, siehe bench/README.md
 ```
 
 ## Build-System
@@ -418,7 +421,7 @@ make DEVICE_ID=0x05     # Baut spezifische Device-ID
 ### Alle Device-Varianten bauen
 
 ```bash
-./build-all.sh
+make all-devices        # oder ./makeAllDevices.sh
 ```
 
 Erstellt automatisch .hex-Dateien für alle in `src/parameter.asm` definierten Device-IDs im `build/` Verzeichnis.
@@ -466,7 +469,7 @@ make clean              # Löscht build/ Verzeichnis und temporäre Dateien
 
 #### Hardware-Details
 - **Flash-Speicher**: 8K words (14-Bit) Programmspeicher
-- **RAM**: 368 Bytes Datenspeicher + Register
+- **RAM**: 336 Bytes Datenspeicher + Register
 - **EEPROM**: 256 Byte für persistente Konfiguration
 - **I/O-Pins**: 16 konfigurierbare digitale Ein-/Ausgänge
 - **Timer**: Timer0, Timer1, Timer2 für Zeitfunktionen
@@ -479,16 +482,16 @@ make clean              # Löscht build/ Verzeichnis und temporäre Dateien
   - RX: 32-Byte Ringpuffer (BUFSIZE=0x20)
   - TX: 32-Byte Ringpuffer
   - Message-Queue: 16-Byte (MSGBUFSIZE=0x10)
-- **Error-Handling**: Watchdog, XOR-Checksumme, 100ms Timeout, 3× Retry
+- **Error-Handling**: Überlauf- und Framing-Fehler der UART werden verworfen; kein Watchdog (in der Konfiguration abgeschaltet), keine Prüfsumme, kein Timeout, keine Wiederholung
 - **Konfiguration**: 256-Byte EEPROM-basierte Parameterspeicherung
 - **Debugging**: .cod/.lst Dateien für MPLAB/GPutils
 - **Compiler**: gputils (gpasm/gplink) - Open Source PIC Toolchain
 
 #### Protokoll-Eigenschaften
-- **Busart**: Master-Slave
+- **Busart**: Multi-Master ohne Kollisionserkennung (RS485 halbduplex)
 - **Startbyte**: 0x00 für Synchronisation
-- **Adressraum**: 1-255 Geräte (0x01-0xFF)
-- **Nachrichtenlänge**: 3-258 Bytes
-- **Checksumme**: XOR aller Bytes
-- **Timeout**: 100ms Antwortzeit
-- **Retry**: 3x automatische Wiederholung
+- **Adressraum**: 0x01-0xFE, 0xFF für globale Kommandos
+- **Nachrichtenlänge**: 3 Byte plus kommandoabhängige Daten (max. 258 Byte beim Konfigurations-Dump)
+- **Checksumme**: keine
+- **Timeout**: keiner
+- **Retry**: keine
