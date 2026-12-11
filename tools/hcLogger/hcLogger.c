@@ -29,6 +29,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <time.h>
+#include <errno.h>
 #include "config.h"
 #include "version.h"
 
@@ -58,9 +59,46 @@ MUST DEFINE ONE OF "HAVE_TERMIOS" or "HAVE_TERMIO"
 #define DEFBPS  B38400
 #define DEFLOG  "/var/log/homecontrol.log"
 
+/*
+ * multiIO bus frames: 00 CMD ID [data]. The length depends on the command.
+ *
+ * Default: protocol of the firmware currently in the house.
+ * -DPROTO_V2: firmware with config blocks (CMDCGACK/CMDCSET 21 bytes) and
+ *             status frames 00 30 ID inLo inHi outLo outHi (sent every 10 s
+ *             and on change; logged only when they differ from the last one
+ *             of that device).
+ */
+#define FRAME_GAP_MS 50     // a silence this long drops an incomplete frame
+
+static int frame_len (unsigned char cmd) {
+  switch (cmd) {
+    case 0x05:              // write outputs:      00 05 ID lo hi
+    case 0x08:              // read inputs answer: 00 08 ID lo hi
+      return 5;
+    case 0x09:              // write time:         00 09 ID t0..t4
+    case 0x0B:              // read time answer:   00 0B ID t0..t4
+      return 8;
+#ifdef PROTO_V2
+    case 0x0C:              // read config block:  00 0C ID blk
+      return 4;
+    case 0x0D:              // config block answer 00 0D ID blk d0..d15 crc
+    case 0x0E:              // write config block  00 0E ID blk d0..d15 crc
+      return 21;
+    case 0x30:              // status:             00 30 ID inLo inHi outLo outHi
+      return 7;
+#else
+    case 0x0D:              // config dump: 00 0D ID + eeprom bytes 1..255
+      return 258;
+#endif
+    default:
+      return 3;
+  }
+}
+
 void usage (char *prog) {
   printf ("usage: %s [ -V ] [ -s ] [ -l <logfile> ] [ -f <device> ]\n", prog);
   printf ("\tdefault device: "DEFTTY"\n");
+  printf ("\t-f <device>\tread from <device> (a plain file is replayed, for tests)\n");
   printf ("\t-l <logfile>\tuse specified <logfile>\n");
   printf ("\t-s\tuse syslog instead of logfile\n");
   printf ("\t-V\tprint version and exit\n");
@@ -93,6 +131,62 @@ void copyright (char *prog) {
   exit (0);
 }
 
+static void fail (const char *msg) {
+  fprintf (stderr, "%s\n", msg);
+  if (use_syslog) {
+    syslog (LOG_ERR, "%s", msg);
+  }
+  unlink (lock);
+  exit (2);
+}
+
+/*
+ * Read one byte. Returns 1, or 0 if nothing came within timeout_ms
+ * (timeout_ms < 0: wait forever). At the end of a replayed file, or on a
+ * read error, the program ends.
+ */
+static int read_byte (unsigned char *b, int timeout_ms) {
+  fd_set fds;
+  struct timeval tv;
+  int r;
+
+  for (;;) {
+    FD_ZERO (&fds);
+    FD_SET (fd, &fds);
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    r = select (fd + 1, &fds, NULL, NULL, timeout_ms < 0 ? NULL : &tv);
+    if (r < 0) {
+      if (errno == EINTR) continue;
+      fail ("select failed");
+    }
+    if (r == 0) return 0;
+    r = read (fd, b, 1);
+    if (r == 1) return 1;
+    if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+    if (r == 0) {
+      fprintf (stderr, "end of input\n");
+      unlink (lock);
+      exit (0);
+    }
+    fail ("unable to read from tty");
+  }
+}
+
+static void log_line (const char *logf, const char *line) {
+  FILE *logfile;
+
+  if (use_syslog) {
+    syslog (LOG_INFO, "%s", line);
+    return;
+  }
+  printf ("%s\n", line);
+  if ((logfile = fopen (logf, "a")) != NULL) {
+    fprintf (logfile, "%s\n", line);
+    fclose (logfile);
+  }
+}
+
 
 int main (int argc, char **argv) {
 
@@ -110,12 +204,15 @@ int main (int argc, char **argv) {
   FILE *lockfile;
   FILE *logfile;
   FILE *procfile;
-  fd_set fds;
-  char c;
+  int c;
   char *s;
   char *program = argv[0];
   time_t ltime;
   char datestr[80];
+#ifdef PROTO_V2
+  static unsigned char st_seen[256];
+  static unsigned char st_last[256][4];
+#endif
 
   // remove the dirpath from the program name
   if ((s = strrchr (program, '/'))) {
@@ -125,7 +222,7 @@ int main (int argc, char **argv) {
   while ((c = getopt (argc, argv, "f:l:tsV")) != -1) {
     switch (c) {
       case 'f':
-        strcpy (device, optarg);
+        snprintf (device, sizeof (device), "%s", optarg);
         break;
       case 'V':
         copyright(program);
@@ -134,11 +231,10 @@ int main (int argc, char **argv) {
         use_syslog = 1;
         break;
       case 'l':
-        strcpy (logf, optarg);
+        snprintf (logf, sizeof (logf), "%s", optarg);
         use_syslog = 0;
         break;
       default:
-        printf ("found %i\n", c);
         usage (program);
         exit (1);
         break;
@@ -158,20 +254,24 @@ int main (int argc, char **argv) {
 
   // check for a valid UUCP lock file
   s = strrchr (device, '/');
-  s++;
+  s = s ? s + 1 : device;
+  if (strlen (lock) + strlen (s) + 7 > sizeof (lock)) {
+    fprintf (stderr, "device name too long: %s\n", device);
+    exit (1);
+  }
   strcat (lock, "/LCK..");
   strcat (lock, s);
   if ((lockfile = fopen (lock, "r")) != NULL ) { // does exist
-    if (!fscanf (lockfile, "%11d", &pid)) {
-      fprintf (stderr, "unable to read from lockfile: %s, pid %d\n", lock, pid);
+    if (fscanf (lockfile, "%11d", &pid) != 1) {
+      fprintf (stderr, "unable to read from lockfile: %s\n", lock);
       if (use_syslog) {
-        syslog (LOG_ERR, "unable to read from lockfiles: %s, pid %d", lock, pid);
+        syslog (LOG_ERR, "unable to read from lockfile: %s", lock);
       }
       fclose (lockfile);
       exit (2);
     }
 
-    sprintf (proc, "/proc/%d/cmdline", pid);
+    snprintf (proc, sizeof (proc), "/proc/%d/cmdline", pid);
     if ((procfile = fopen (proc, "r")) == NULL) { // process doesn't exist
       fprintf (stderr, "stale lockfile exists: %s, pid %d\n", lock, pid);
       if (use_syslog) {
@@ -184,13 +284,17 @@ int main (int argc, char **argv) {
       if (use_syslog) {
         syslog (LOG_ERR, "valid lockfile exists: %s, pid %d", lock, pid);
       }
+      fclose (procfile);
       fclose (lockfile);
       exit (2);
     }
   }
 
   // create new PID file
-  lockfile = fopen (lock, "w");
+  if ((lockfile = fopen (lock, "w")) == NULL) {
+    fprintf (stderr, "cannot create lockfile %s\n", lock);
+    exit (2);
+  }
   fprintf (lockfile, "%11d", getpid());
   fclose (lockfile);
 
@@ -201,6 +305,7 @@ int main (int argc, char **argv) {
     }
     fprintf (stderr, "cannot open %s\n", device);
     perror ("open");
+    unlink (lock);
     exit (1);
   }
   fcntl (fd, F_SETFL, O_RDONLY);
@@ -210,29 +315,31 @@ int main (int argc, char **argv) {
     fprintf (stderr, "startup, reading from %s into %s\n", device, logf);
   }
 
-  //*** setup TTY (38400 bps, 8N1)  ***//
-  if (TTY_GETATTR(fd,  &term) == -1) {
-    if (use_syslog) {
-      syslog (LOG_ERR, "error in tcgetattr");
+  //*** setup TTY (38400 bps, 8N1); a plain file (replay) is read as is ***//
+  if (isatty (fd)) {
+    if (TTY_GETATTR(fd,  &term) == -1) {
+      if (use_syslog) {
+        syslog (LOG_ERR, "error in tcgetattr");
+      }
+      perror("tcgetattr");
+      exit(1);
     }
-    perror("tcgetattr");
-    exit(1);
-  }
 
-  memset(term.c_cc, 0, sizeof(term.c_cc));
-  term.c_cc[VMIN] = 1; // read ONE character
-  term.c_cc[VTIME] = 5; //read timeout 5/10 sec
-  term.c_cflag = DEFBPS|CS8|CREAD|CLOCAL|CRTSCTS;
-  term.c_iflag = IGNBRK;
-  term.c_oflag = 0;
-  term.c_lflag = 0;
+    memset(term.c_cc, 0, sizeof(term.c_cc));
+    term.c_cc[VMIN] = 1; // read ONE character
+    term.c_cc[VTIME] = 5; //read timeout 5/10 sec
+    term.c_cflag = DEFBPS|CS8|CREAD|CLOCAL|CRTSCTS;
+    term.c_iflag = IGNBRK;
+    term.c_oflag = 0;
+    term.c_lflag = 0;
 
-  if (TTY_SETATTR(fd, &term) == -1) {
-    if (use_syslog) {
-      syslog (LOG_ERR, "error in tcsetattr");
+    if (TTY_SETATTR(fd, &term) == -1) {
+      if (use_syslog) {
+        syslog (LOG_ERR, "error in tcsetattr");
+      }
+      perror("tcsetattr");
+      exit(1);
     }
-    perror("tcsetattr");
-    exit(1);
   }
 
   signal (SIGTERM, closefiles);
@@ -240,88 +347,83 @@ int main (int argc, char **argv) {
   signal (SIGINT, closefiles);
   signal (SIGQUIT, closefiles);
 
-  // endless loop
+  // endless loop: one frame per pass
 
   while (1) {
-    unsigned char *u;
-    FD_ZERO (&fds);
-    FD_SET (fd, &fds);
+    int len, n;
+    unsigned char b;
 
-    select (FD_SETSIZE, &fds, NULL, NULL, NULL);
-    if (FD_ISSET (fd, &fds)) {
-      u = buf;
-      int len = 3;
-      do {
-        if (!read (fd, u++, 1)) {
-          fprintf (stderr, "unable to read from tty\n");
-          if (use_syslog) {
-            syslog (LOG_ERR, "unable to read from tty");
-          }
-          fclose (lockfile);
-          exit (2);
-        }
-        if ((u - buf) == 1) {
-          if (*(u - 1) != 0x00) u = buf;  // wait for startbyte
-          switch (*(u)) {
-//          case 0x00:  // illegal command - reset read pointer
-//            u = buf;
-//            len = LINELEN;
-//            break;
-            case 0x05:  // write outputs
-            case 0x08:  // read inputs answer
-              len = 5;
-              break;
-            case 0x0D:  // read 256 bytes config answer
-            case 0x0E:  // write 256 bytes config
-              len = 259;
-              break;
-            default:
-              len = 3;  // default command length
-          }
-        }
-      } while (u - buf < len);
+    // wait for the start byte
+    do {
+      read_byte (&b, -1);
+    } while (b != 0x00);
+    buf[0] = 0x00;
 
-      unsigned char device = *(buf + 2);
-      unsigned char input = *(buf + 1) & 0x0f;
-      unsigned char state = (*(buf + 1) >> 4) & 0x0f;
+    // command byte; further start bytes are skipped (00 00 CMD ID)
+    int got;
+    while ((got = read_byte (&b, FRAME_GAP_MS)) && b == 0x00)
+      ;
+    if (!got) {
+      continue;             // silence after a lone start byte: no frame
+    }
+    buf[1] = b;
 
-      unsigned int i;
-
-      printf ("%d:", len);
-      for (i = 0; i < 10; i++) {
-        printf (" %02x", *(buf + i));
+    // the rest of the frame; a long silence drops it
+    len = frame_len (buf[1]);
+    for (n = 2; n < len; n++) {
+      if (!read_byte (&buf[n], FRAME_GAP_MS)) {
+        break;
       }
+    }
+    if (n < len) {
+      printf ("incomplete frame (%d of %d bytes) dropped\n", n, len);
+      continue;
+    }
 
-      printf (" - D%02x I%1x S%1x", device, input, state);
-      printf ("\n");
+    unsigned char device = *(buf + 2);
+    unsigned char input = *(buf + 1) & 0x0f;
+    unsigned char state = (*(buf + 1) >> 4) & 0x0f;
 
-      ltime = time(NULL);  // get current calendar time
-      strftime(datestr, 80, "%F %H:%M:%S", localtime(&ltime));
+    unsigned int i;
 
-      char output[1000] = "";
+    printf ("%d:", len);
+    for (i = 0; i < 10 && i < (unsigned) len; i++) {
+      printf (" %02x", *(buf + i));
+    }
 
-      switch (state) {
-        case 0x01:
-          sprintf (output, "%s: %d %s D%02x I%1x", datestr, len, "CMDPEDGE", device, input);
-          break;
-        case 0x02:
-          sprintf (output, "%s: %d %s D%02x I%1x", datestr, len, "CMDNEDGE", device, input);
-          break;
-        default:
-          sprintf (output, "%s: %d S%1x D%02x I%1x", datestr, len, state, device, input);
+    printf (" - D%02x I%1x S%1x", device, input, state);
+    printf ("\n");
+
+    ltime = time(NULL);  // get current calendar time
+    strftime(datestr, 80, "%F %H:%M:%S", localtime(&ltime));
+
+    char output[1000] = "";
+
+#ifdef PROTO_V2
+    if (buf[1] == 0x30) {   // status: only log a change
+      if (st_seen[device] && !memcmp (st_last[device], buf + 3, 4)) {
+        continue;
       }
+      st_seen[device] = 1;
+      memcpy (st_last[device], buf + 3, 4);
+      snprintf (output, sizeof (output), "%s: %d STATUS D%02x in=%02x%02x out=%02x%02x",
+                datestr, len, device, buf[4], buf[3], buf[6], buf[5]);
+      log_line (logf, output);
+      continue;
+    }
+#endif
 
-      if (use_syslog) {
-        syslog (LOG_INFO, "%s", output);
-      } else {
-
-        printf ("%s\n", output);
-
-        logfile = fopen (logf, "a");
-        fprintf (logfile, "%s\n", output);
-        fclose (logfile);
-      }
-    }  // if (FD_ISSET ...)
+    switch (state) {
+      case 0x01:
+        snprintf (output, sizeof (output), "%s: %d %s D%02x I%1x", datestr, len, "CMDPEDGE", device, input);
+        break;
+      case 0x02:
+        snprintf (output, sizeof (output), "%s: %d %s D%02x I%1x", datestr, len, "CMDNEDGE", device, input);
+        break;
+      default:
+        snprintf (output, sizeof (output), "%s: %d S%1x D%02x I%1x", datestr, len, state, device, input);
+    }
+    log_line (logf, output);
   }  // while (1)
 
  // NEVER REACHED

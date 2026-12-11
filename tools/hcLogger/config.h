@@ -11,5 +11,7 @@
 
 /* #define LOCKPATH "/usr/spool/uucp" */
 /* #define LOCKPATH "/var/spool/uucp" */
+#ifndef LOCKPATH
 #define LOCKPATH "/var/lock"
+#endif
  
