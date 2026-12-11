@@ -69,6 +69,7 @@ iTemp2:         1
 iTemp3:         1
 
 eeByte:         1
+irqWasOn:       1       ; bit 0: GIE before irqsave
 
 crc:            1
 

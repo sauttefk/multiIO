@@ -10,22 +10,23 @@ eeOutputHi      equ     $-PARAMBASE
 
 actionbase      equ     $-PARAMBASE
 
-; mode 0 - 1 exit
-; mode 1 - 4 passthrough
-; mode 2 - 2 always off
-; mode 3 - 2 always on
-; mode 4 - 4 toggle light
-; mode 5 - 4 light toggle dual outputs
-; mode 6 - 5 two stage light (output1: 1st stage output2 2nd stage)
-; mode 7 - 1 nop
-; mode 8 - 5 retriggerable timer
-; mode 9 - 5 stoppable timer
-; mode a - 1 nop
-; mode b - 1 nop
-; mode c - 1 nop
-; mode d - 6 awning (output1: on/off output2: open/close)
-; mode e - 6 blind (output1: on/off output2: up/down
-; mode f - 6 window (output1: down output2: close)
+; entry length in bytes: without prescaler / with prescaler (see numParameter)
+; mode 0 - 0/0 end of table
+; mode 1 - 4/4 passthrough
+; mode 2 - 2/2 always off
+; mode 3 - 2/2 always on
+; mode 4 - 4/5 toggle light (with prescaler: maximum on-time)
+; mode 5 - 4/5 light toggle dual outputs (with prescaler: maximum on-time)
+; mode 6 - 4/5 two stage light (output1: 1st stage output2 2nd stage)
+; mode 7 - 0/0 unused: ends the table
+; mode 8 - 5/5 retriggerable timer
+; mode 9 - 6/6 blinker (delay: frequency and duty cycle, input bit 4: inverted)
+; mode a - 0/0 unused: ends the table
+; mode b - 0/0 unused: ends the table
+; mode c - 0/0 unused: ends the table
+; mode d - 6/6 awning (output1: on/off output2: open/close)
+; mode e - 6/6 blind (output1: on/off output2: up/down)
+; mode f - 6/6 window (output1: open output2: close)
 ; prescale+mode | output | input | device1 | delay(opt) | device2
 
 

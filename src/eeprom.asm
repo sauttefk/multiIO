@@ -4,6 +4,11 @@ eeWrite ;{
 ; in:   eeByte  data to be stored
 ; out:  -
 ; mod:  W
+; Irqs are enabled afterwards only if they were enabled before.
+                banksel irqWasOn
+                bcf     irqWasOn,0
+                btfsc   INTCON,GIE
+                bsf     irqWasOn,0
                 banksel EECON1          ; select bank 3
 eeWrite_1:      btfsc   EECON1,WR       ; wait for last write to complete
                 goto    eeWrite_1
@@ -24,9 +29,9 @@ eeWrite_1:      btfsc   EECON1,WR       ; wait for last write to complete
                 movwf   EECON2
                 bsf     EECON1,WR       ; begin write procedure
 
-                enableirq               ; enable irqs again
-
                 bcf     EECON1,WREN     ; disable writes (does not affect current write cycle)
+                banksel irqWasOn
+                irqrestore              ; enable irqs again, if they were on
 
                 return  ;}
 

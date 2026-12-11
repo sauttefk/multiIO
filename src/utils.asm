@@ -102,7 +102,7 @@ genDelay1       clrc
                 addlw   -1
                 bnz     genDelay1
 
-                disableirq              ; the interrupt increments time
+                irqsave                 ; the interrupt increments time
                 movf    time+0,w        ; add delay to current time
                 addwf   temp1,f
 
@@ -125,7 +125,7 @@ genDelay1       clrc
                 skpnc
                 incfsz  time+4,w
                 addwf   temp5,f
-                enableirq
+                irqrestore              ; still the caller's bank (funcDelay)
 
                 bsf     STATUS,IRP      ; store the result
                 movfw   temp1

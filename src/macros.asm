@@ -203,6 +203,20 @@ enableirq       macro   ;{
                 bsf     INTCON,GIE      ; enable global interrupt
                 endm    ;}
 
+irqsave         macro   ;{
+;   irqsave - remember GIE in irqWasOn, then disable irqs (bank of irqWasOn!)
+                bcf     irqWasOn,0
+                btfsc   INTCON,GIE
+                bsf     irqWasOn,0
+                disableirq
+                endm    ;}
+
+irqrestore      macro   ;{
+;   irqrestore - enable irqs only if they were on at irqsave (bank of irqWasOn!)
+                btfsc   irqWasOn,0
+                bsf     INTCON,GIE
+                endm    ;}
+
 tstbnd          macro   LABEL   ;{
                 IF ((HIGH ($)) != (HIGH (LABEL+1)))
                     ERROR LABEL CROSSES PAGE BOUNDARY!

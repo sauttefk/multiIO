@@ -398,6 +398,7 @@ initParams      ;{
                 scall   motorsOff       ; never restore motor/direction outputs
                 scall   restartTimers   ; lights with an on-time start it anew
                 bcf     STATUS,IRP      ; genDelay leaves IRP set (bank 2/3)
+                                        ; (genDelay/eeWrite keep irqs off here)
 
  if revision >= 4
                 bsf     PORTB,6         ; reset display counter
