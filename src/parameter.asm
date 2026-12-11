@@ -506,7 +506,8 @@ actionbase      equ     $-PARAMBASE
     de  0x5e,0xfe,0xed,0x02,0x81,0x02   ; J Wohnen NW - Treppe EG West C/D
     de  0x5e,0xfe,0x76,0x09,0x81,0x09   ; J Wohnen NW - Eltern Bett NO G/H
     de  0x5e,0xfe,0x0e,0x0e,0x81,0xf0   ; J Wohnen NW - Wind auf
-    de  0x0a,0xba,0x10,0x07             ; Türsperre J Wohnen SO - Wohnen Fenster Süd (I07.0, aktiv = zu)
+;   de  0x0a,0xba,0x10,0x07             ; Türsperre J Wohnen SO - Wohnen Fenster Süd (I07.0, aktiv = zu)
+;                                       ; aus: Kontakt I07.0 meldet seit 2026-11-07 nichts (Test 2026-12-12)
     de  0x0a,0x98,0x17,0x04             ; Türsperre J Essen NW - Essen Fenster (I04.7, aktiv = zu)
  endif
 
