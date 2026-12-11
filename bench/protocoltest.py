@@ -99,10 +99,15 @@ def run(bus, c, quick=False):
     c("Gruppenbefehl 00 72 08 wirkt nicht global", a == 0, "A=%04x" % a)
     #    Blinker (0x4f Ausgang 2, Eintrag ...,0x04,0x04): Byte 5 ist die Aus-Zeit,
     #    keine zweite Geraete-ID. Flanke von Geraet 0x04 darf nichts starten.
-    raw(bus, [0x00, 0x10, 0x04], 0.6)
-    a = bus.outputs(A)
+    raw(bus, [0x00, 0x10, 0x04], 0.05)
+    seen = []
+    for _ in range(8):                      # ueber 1,2 s abtasten (an/aus je 0,5 s)
+        seen.append(bus.outputs(A))
+        time.sleep(0.15)
     raw(bus, [0x00, 0x20, 0x04], 0.05)
-    c("Flanke von Fremdgeraet 0x04 startet den Blinker nicht", a == 0, "A=%04x" % a)
+    raw(bus, [0x00, 0x01, A], 0.05)
+    c("Flanke von Fremdgeraet 0x04 startet den Blinker nicht", all(x == 0 for x in seen),
+      " ".join("%04x" % x if x is not None else "-" for x in seen))
 
     # 5. Konfiguration blockweise lesen: CRC stimmt, Bytes 0..2 = ID und Ausgaenge.
     img_b = config.read_all(bus, B)
@@ -189,6 +194,10 @@ def run(bus, c, quick=False):
         a = bus.outputs(A)
         c("nach T3 (66 s): Motor aus", a == 0x0000, "A=%04x" % a)
     raw(bus, [0x00, 0x01, A], 0.1)        # aufraeumen
+
+    # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
+    raw(bus, [0x00, 0x02, B], 0.5)
+    c("Reset von 0x4e: antwortet danach wieder", alive(bus, B))
     return img_b, img_a
 
 

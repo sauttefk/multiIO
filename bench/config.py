@@ -213,7 +213,7 @@ def main():
             write_image(bus, args.id, new)
     except ConfigError as e:
         msg = "Fehler: %s" % e
-        if args.cmd == "write":
+        if args.cmd == "write" and "abgelehnt" not in str(e):
             msg += ("\nDie Tabelle kann jetzt deaktiviert sein (Byte 3 = 0, Modul inaktiv)."
                     "\nDenselben write-Aufruf wiederholen, er setzt fort.")
         raise SystemExit(msg)
