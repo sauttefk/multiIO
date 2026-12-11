@@ -184,6 +184,100 @@ motorsOff2      movfw   temp1
                 goto    motorsOff1
                 ;}
 
+restartTimers   ;{
+; After a reset or a table change the function state is empty. Lights with a
+; maximum on-time that are on get their full on-time again, so they still switch
+; off by themselves: timer (mode 8), toggle and toggle dual with prescaler (4+, 5+).
+; uses: paramPtr1, funcPrescMode, funcOutBits, funcDelay, funcNumParams,
+;       funcTypeInput, temp1-5
+                banksel paramPtr1
+                movlw   actionbase
+                movwf   paramPtr1
+restartT1       movfw   paramPtr1
+                pcall   eeRead
+                banksel funcPrescMode
+                movwf   funcPrescMode
+                tstf    funcPrescMode
+                skpnz
+                return                  ; end of table
+                pcall   numParameter
+                movwf   funcNumParams
+                tstf    funcNumParams
+                skpnz
+                return                  ; unknown mode: the table ends here
+                movfw   funcPrescMode
+                andlw   0x0f
+                xorlw   0x08
+                bz      restartT2       ; timer
+                movfw   funcPrescMode
+                andlw   0xf0
+                bz      restartTN       ; no prescaler: no on-time
+                movfw   funcPrescMode
+                andlw   0x0f
+                xorlw   0x04
+                bz      restartT2       ; toggle with time
+                movfw   funcPrescMode
+                andlw   0x0f
+                xorlw   0x05
+                bnz     restartTN       ; other modes have no maximum on-time
+restartT2       movlw   output
+                addwf   paramPtr1,w
+                pcall   eeRead
+                banksel funcOutBits
+                movwf   funcOutBits
+                movlw   delay
+                addwf   paramPtr1,w
+                pcall   eeRead
+                banksel funcDelay
+                movwf   funcDelay
+                movfw   funcOutBits
+                pcall   restartOut      ; output 1
+                movfw   funcPrescMode
+                andlw   0x0f
+                xorlw   0x05
+                bnz     restartTN
+                swapf   funcOutBits,w
+                pcall   restartOut      ; toggle dual: output 2
+restartTN       movfw   funcNumParams
+                addwf   paramPtr1,f
+                skpnc
+                return                  ; ran past the end of the eeprom
+                goto    restartT1
+
+restartOut      andlw   0x0f            ; W = output number: if it is on, start
+                movwf   funcTypeInput   ; its on-time from now
+                pcall   genBitmask
+                movfw   outputLo
+                andwf   bitmaskLo,w
+                bnz     restartOut1
+                movfw   outputHi
+                andwf   bitmaskHi,w
+                skpnz
+                return                  ; output is off
+restartOut1     movfw   funcTypeInput
+                pcall   funcRamPtr
+                addlw   0x01            ; delay bytes follow the state byte
+                pcall   genDelay
+                banksel funcPrescMode
+                return
+
+funcRamPtr      movwf   temp3           ; W = output number -> W = its function ram
+                clrc                    ; (low address, bank 2/3 via IRP), as in dispatch
+                rlf     temp3,f
+                addwf   temp3,f
+                clrc
+                rlf     temp3,f         ; 6 bytes per output
+                movlw   low(functionRam)
+                addwf   temp3,f
+                movfw   temp3
+                addlw   -0x6e           ; outputs 13..15 continue in functionRam2
+                movlw   0x32
+                skpnc
+                addwf   temp3,f
+                movfw   temp3
+                return
+                ;}
+
 dispatchCont    pcall   numParameter
                 addwf   paramPtr1,f
                 goto    dispatchLoop

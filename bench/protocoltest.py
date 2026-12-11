@@ -263,6 +263,24 @@ def run(bus, c, quick=False):
     raw(bus, [0x00, 0x02, A], 0.8)                    # gespeicherte Ausgaenge wieder 0
     c("0x4f wiederhergestellt", config.read_all(bus, A)[3:] == img[3:])
 
+    # 13b. Reset mit eingeschalteten Zeit-Lichtern: volle Zeit ab Reset.
+    #      0x4f Eingang 1: Timer Ausgang 1 (20,5 s) + Toggle mit Zeit Ausgang 3 (16,4 s).
+    if not quick:
+        raw(bus, [0x00, 0x11, A], 0.05); raw(bus, [0x00, 0x21, A], 0.05)
+        time.sleep(12)
+        raw(bus, [0x00, 0x02, A], 0.5)
+        t_reset = time.time()
+        a = bus.outputs(A)
+        c("Reset nach 12 s: Zeit-Lichter wieder an", a == 0x000A, "A=%s" % h(a))
+        time.sleep(max(0, t_reset + 10 - time.time())); a = bus.outputs(A)
+        c("10 s nach Reset: beide noch an (alte Zeit waere abgelaufen)", a == 0x000A, "A=%s" % h(a))
+        time.sleep(max(0, t_reset + 18.5 - time.time())); a = bus.outputs(A)
+        c("18,5 s nach Reset: Toggle mit Zeit (16,4 s) aus", a == 0x0002, "A=%s" % h(a))
+        time.sleep(max(0, t_reset + 22.5 - time.time())); a = bus.outputs(A)
+        c("22,5 s nach Reset: Timer (20,5 s) aus", a == 0x0000, "A=%s" % h(a))
+        raw(bus, [0x00, 0x01, 0xFF], 0.1)
+        raw(bus, [0x00, 0x02, A], 0.8)    # gespeicherte Ausgaenge wieder 0
+
     # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
     raw(bus, [0x00, 0x02, B], 0.5)
     c("Reset von 0x4e: antwortet danach wieder", alive(bus, B))

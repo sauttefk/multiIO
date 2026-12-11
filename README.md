@@ -203,7 +203,9 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
     von Jalousie, Markise und Fenster aus (laut alter und neuer Tabelle) und verwirft
     den Zustand der Funktionen (laufende Zeiten). Andere Ausgänge bleiben.
 - Beim Einschalten und nach einem Bus-Reset (`0x02`) werden die gespeicherten
-  Ausgänge wiederhergestellt, Motor- und Richtungsausgänge aber nie.
+  Ausgänge wiederhergestellt, Motor- und Richtungsausgänge aber nie. Eingeschaltete
+  Lichter mit Maximalzeit (Timer, Toggle mit Zeit, Toggle dual mit Zeit) bekommen ihre
+  volle Zeit neu, ebenso nach dem Schreiben eines Tabellenblocks.
 - crc = CRC8 Dallas/Maxim (Polynom 0x31, reflektiert) über ID, blk und d0..d15.
 - Werkzeug: `bench/config.py read|write|diff ID [abbild]`. Es schreibt so, dass ein
   Abbruch die Tabelle leer (Modul inaktiv) statt gemischt zurücklässt.

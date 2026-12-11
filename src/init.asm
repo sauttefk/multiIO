@@ -365,9 +365,9 @@ initTimer2      ;{
                 banksel PIR1
                 bcf     PIR1,TMR2IF     ; clear timer2 interrupt flag
                 bsf     T2CON,TMR2ON    ; turn on timer2 module
-                movlw   PIE1
-                movwf   FSR
-                bsf     INDF,TMR2IE     ; enable timer2 interrupt
+                banksel PIE1            ; direct access: an indirect one depends on IRP
+                bsf     PIE1,TMR2IE     ; enable timer2 interrupt
+                banksel PIR1
                 bsf     INTCON,PEIE     ; peripheral interrupt enabled
                 return  ;}
 
@@ -396,6 +396,8 @@ initParams      ;{
                 banksel outputHi
                 movwf   outputHi
                 scall   motorsOff       ; never restore motor/direction outputs
+                scall   restartTimers   ; lights with an on-time start it anew
+                bcf     STATUS,IRP      ; genDelay leaves IRP set (bank 2/3)
 
  if revision >= 4
                 bsf     PORTB,6         ; reset display counter

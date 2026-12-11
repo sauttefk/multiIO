@@ -312,6 +312,7 @@ fWrConfig4      incf    cfgRxCnt,f
 
                 longcall motorsOff      ; motors of the new table off, other outputs
                 scall   clearRam2       ; stay; function state cleared (also cfgBuf)
+                longcall restartTimers  ; lights that stay on get their on-time anew
 
 fWrConfig5      movlw   0x0f
                 andwf   cfgBlk,f
