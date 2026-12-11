@@ -11,7 +11,7 @@ import argparse
 import sys
 import time
 
-from modetest import Bus, check_host_temp
+from modetest import Bus, check_host_temp, strip_status
 import config
 
 A, B = 0x4F, 0x4E
@@ -29,24 +29,28 @@ class Check:
         print("%-62s %s%s" % (label, "ok" if ok else "FEHLER", ("  " + detail) if detail else ""), flush=True)
 
 
-def listen(bus, seconds):
+def listen(bus, seconds, keep_status=False):
+    """Mithoeren; Statusframes landen in bus.status, ausser keep_status."""
     end = time.time() + seconds
     rx = b""
     while time.time() < end:
         rx += bus.s.read(64)
-    return rx
+    return rx if keep_status else strip_status(rx, bus.status)
 
 
-def raw(bus, data, seconds=0.3):
-    """Bytes senden, Echo abziehen, alles Weitere zurueckgeben."""
+def raw(bus, data, seconds=0.3, tries=3):
+    """Bytes senden, Echo abziehen, alles Weitere zurueckgeben (ohne Statusframes)."""
     data = bytes(data)
-    bus.s.reset_input_buffer()
-    bus.s.write(data)
-    bus.s.flush()
-    rx = listen(bus, seconds)
-    if rx[:len(data)] != data:
-        raise RuntimeError("Echo fehlt oder verfaelscht: %s" % rx.hex(" "))
-    return rx[len(data):]
+    for i in range(tries):
+        bus.quiet()
+        bus.s.write(data)
+        bus.s.flush()
+        rx = listen(bus, seconds)
+        if rx[:len(data)] == data:
+            return rx[len(data):]
+        if i == tries - 1:
+            raise RuntimeError("Echo fehlt oder verfaelscht: %s" % rx.hex(" "))
+        time.sleep(0.01 + 0.01 * i)
 
 
 def h(v):
@@ -280,6 +284,50 @@ def run(bus, c, quick=False):
         c("22,5 s nach Reset: Timer (20,5 s) aus", a == 0x0000, "A=%s" % h(a))
         raw(bus, [0x00, 0x01, 0xFF], 0.1)
         raw(bus, [0x00, 0x02, A], 0.8)    # gespeicherte Ausgaenge wieder 0
+
+    # 14. Statusframes 00 30 ID inLo inHi outLo outHi: bei Aenderung sofort, sonst alle 10 s.
+    bus.status.clear()
+    raw(bus, [0x00, 0x11, A], 0.3)          # Eingang 1: Zeit-Lichter 0x000A an
+    st = [s for s in bus.status if s[1] == A]
+    c("Status sofort nach Aenderung (Ausgaenge 000a)", any(s[3] == 0x000A for s in st),
+      " ".join("%04x" % s[3] for s in st))
+    raw(bus, [0x00, 0x01, 0xFF], 0.3)       # alles aus
+    st = [s for s in bus.status if s[1] == A]
+    c("Status sofort nach Ausschalten (Ausgaenge 0000)", bool(st) and st[-1][3] == 0, 
+      " ".join("%04x" % s[3] for s in st))
+    if not quick:
+        bus.status.clear()
+        listen(bus, 22)
+        for dev in (A, B):
+            ts = [s[0] for s in bus.status if s[1] == dev]
+            d = [b - a for a, b in zip(ts, ts[1:])]
+            c("0x%02x: Status alle 10 s (22 s mitgehoert)" % dev,
+              len(ts) >= 2 and all(9.4 < x < 10.6 for x in d),
+              " ".join("%.2f" % x for x in d) or "%d Frames" % len(ts))
+        ta = [s[0] for s in bus.status if s[1] == A]
+        tb = [s[0] for s in bus.status if s[1] == B]
+        gap = min((abs(a - b) for a in ta for b in tb), default=None)
+        c("Status von 0x4f und 0x4e zeitversetzt", gap is not None and gap > 0.05,
+          "kleinster Abstand %s s" % ("%.3f" % gap if gap is not None else "-"))
+
+        # Carrier Sense: solange der Bus belegt ist (11 s Dauerstrom 0xFF), sendet kein Modul;
+        # danach holen beide den faelligen Status nach.
+        bus.quiet()
+        jam = bytes([0xFF]) * int(38400 / 10 * 11)
+        bus.status.clear()
+        bus.s.write(jam)
+        rx = b""
+        end = time.time() + 11.5
+        while time.time() < end and len(rx) < len(jam):
+            rx += bus.s.read(4096)
+        t_end = time.time()
+        c("Bus belegt: kein Modul sendet dazwischen (Echo unveraendert)", rx == jam,
+          "%d von %d Byte, %d abweichend" % (len(rx), len(jam), sum(x != 0xFF for x in rx)))
+        after = listen(bus, 0.5, keep_status=True)
+        strip_status(after, bus.status)
+        late = sorted(set(s[1] for s in bus.status))
+        c("nach Belegung: beide senden ihren Status nach", late == sorted((A, B)),
+          " ".join("%02x@%.0fms" % (s[1], (s[0] - t_end) * 1000) for s in bus.status))
 
     # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
     raw(bus, [0x00, 0x02, B], 0.5)

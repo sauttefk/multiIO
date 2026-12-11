@@ -235,6 +235,16 @@ initPorts       ;{
  endif  ; revision >= 3
                 return  ;}
 
+initStatus      ;{
+; first periodic status frame staggered by device ID: 2 + (ID & 0x1f) x 256 ms
+                banksel deviceID
+                movfw   deviceID
+                andlw   0x1f
+                addlw   0x02
+                banksel statNext
+                movwf   statNext
+                return  ;}
+
 clearRam        ;{
 ;  clearRam - Reset all general purpose ram to 0s
 ;  Note ! does not clear watchdog, add CLRWDT where appropriate if enabled

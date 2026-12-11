@@ -124,7 +124,15 @@ clone70_7f_2:   0x10
                 cblock  0x1a0
 functionRam2:   0x30
 cfgBuf:         0x10    ; block buffer for CMDCSET
+statNext:       1       ; time+1 (256 ms units) of the next periodic status frame
+statInLo:       1       ; inputs/outputs in the last status frame sent
+statInHi:       1
+statOutLo:      1
+statOutHi:      1
                 endc
+                if statOutHi > 0x1ef
+                    error "bank 3 ram overflow"
+                endif
 
                 cblock  0x1f0   ; clone of 0x1f0-0x1ff
 clone70_7f_3:   0x10

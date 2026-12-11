@@ -117,6 +117,7 @@ main
                 scall   initTimer2
                 scall   initUart
                 scall   initPlvd
+                scall   initStatus
                 enableirq
 
                 banksel funcUber
@@ -171,15 +172,8 @@ parseRx2        pcall   getRx
                 xorlw   CMDPEDGE|CMDNEDGE   ; check for negative edge on input (0x2Y)
                 bnz     parseRx4        ; no negative edge detected
 
-parseRx3        movfw   rxByte2         ; edge detected
-                xorwf   deviceID,w
-                bnz     parseRx3a       ; not from us
-                movfw   txFrame
-                xorlw   0x80            ; sent, echo awaited?
-                xorwf   rxByte1,w
-                skpnz
-                clrf    txFrame         ; our pending frame came back unchanged
-parseRx3a       movfw   rxByte1
+parseRx3        pcall   txConfirm       ; edge detected
+                movfw   rxByte1
                 movwf   rxInput
                 movfw   rxByte2
                 movwf   rxDevID
@@ -190,6 +184,14 @@ parseRx3a       movfw   rxByte1
                 goto    parseRxE
                                         ; neither positive nor negative edge
 parseRx4        movfw   rxByte1
+                xorlw   CMDSTATUS       ; status frame: ours confirms a send,
+                bnz     parseRx4a       ; the payload is skipped
+                pcall   txConfirm
+                movlw   STATSKIP
+                movwf   skipRxCnt
+                goto    parseRxE
+
+parseRx4a       movfw   rxByte1
                 xorlw   CMDOFF          ; check for power off command
                 bz      fPowerOff
 
@@ -302,7 +304,7 @@ mainLoop1       ;{
                 tstf    msgPhase
                 bnz     genScan
                 tstf    msgNum          ; check if there are messages in the ringbuffer queue
-                bz      mainLoop2       ; queue is empty
+                bz      statCheck       ; queue is empty
 
                 movfw   msgGetPtr       ; positive edges: input & edge
                 addlw   LOW(msgBuf)
@@ -398,6 +400,30 @@ txPending       btfsc   txFrame,7
                 banksel deviceID
                 movfw   deviceID
                 pcall   putTx
+                banksel txFrame
+                movfw   txFrame
+                xorlw   0x80|CMDSTATUS
+                bnz     mainLoop2
+                banksel iInputLo        ; status payload: what is sent is remembered
+                movfw   iInputLo
+                banksel statInLo
+                movwf   statInLo
+                pcall   putTx
+                banksel iInputHi
+                movfw   iInputHi
+                banksel statInHi
+                movwf   statInHi
+                pcall   putTx
+                banksel outputLo
+                movfw   outputLo
+                banksel statOutLo
+                movwf   statOutLo
+                pcall   putTx
+                banksel outputHi
+                movfw   outputHi
+                banksel statOutHi
+                movwf   statOutHi
+                pcall   putTx
                 goto    mainLoop2
 
 txEcho          tstf    txNum           ; still sending
@@ -420,10 +446,61 @@ txBackoff       movfw   TMR0            ; random backoff
                 andlw   TXBACKOFF
                 addlw   0x02
                 movwf   txWait
+                goto    mainLoop2
+
+statCheck       banksel iInputLo        ; status frame due? On any change of inputs or
+                movfw   iInputLo        ; outputs since the last one, and periodically
+                movwf   temp1
+                movfw   iInputHi
+                movwf   temp2
+                movfw   outputLo
+                movwf   temp3
+                movfw   outputHi
+                movwf   temp4
+                banksel statInLo
+                movfw   temp1
+                xorwf   statInLo,w
+                bnz     statDue
+                movfw   temp2
+                xorwf   statInHi,w
+                bnz     statDue
+                movfw   temp3
+                xorwf   statOutLo,w
+                bnz     statDue
+                movfw   temp4
+                xorwf   statOutHi,w
+                bnz     statDue
+                movfw   statNext        ; periodic: time+1 - statNext >= 0 (mod 256)
+                subwf   time+1,w
+                andlw   0x80
+                bnz     mainLoop2
+                movlw   STATPERIOD      ; keep the phase: stays staggered by ID
+                addwf   statNext,f
+statDue         banksel txFrame
+                movlw   CMDSTATUS
+                movwf   txFrame
+                movlw   TXTRIES
+                movwf   txTries
+                movfw   deviceID
+                andlw   TXSLOTS
+                addlw   0x01
+                movwf   txWait
                 ;}
 
-mainLoop2       goto    parseRx
+mainLoop2       banksel skipRxCnt       ; parseRx works in bank 0
+                goto    parseRx
 
+
+txConfirm       movfw   rxByte2         ;{ our own frame came back unchanged
+                xorwf   deviceID,w      ; (rxByte1, rxByte2): pending frame sent
+                skpz
+                return                  ; not from us
+                movfw   txFrame
+                xorlw   0x80            ; sent, echo awaited?
+                xorwf   rxByte1,w
+                skpnz
+                clrf    txFrame
+                return                  ;}
 
 powerDown       disableirq
                 bcf     PIR2,LVDIF      ; clear low voltage detection bit

@@ -92,6 +92,12 @@ DEFINES         ;{
 
 #define CMDNEDGE    0x20 ;| 0x2Y  | ID    |       |       |  ok  | negative edge on input Y on device ID
 
+#define CMDSTATUS   0x30 ;| 0x30  | ID    | inLo inHi outLo outHi |  ok  | status of device ID: debounced
+                         ;|       |       |       |       |      | inputs, outputs; sent every
+                         ;|       |       |       |       |      | STATPERIOD and at once on a change
+#define STATPERIOD  .39  ; status period in 256 ms units (10 s)
+#define STATSKIP    0x04 ; payload bytes after ID
+
 #define CMDSOFF     0x40 ;| 0x4Y  | ID    |       |       |  ok  | blinds up/windows close/lights off output Y on device ID
 #define CMDGOFF     0x50 ;| 0x5G  | GG    |       |       | XXXX | blinds up/windows close/lights off group GGG
 #define CMDAOFF     0x5F ;| 0x5F  | 0x01  |       |       |  ok  | lights off global (byte2 is bitmask)

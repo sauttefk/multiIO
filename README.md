@@ -162,6 +162,27 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 - **CMDNEDGE (0x2Y)**: Negative Flanke
   - Format: `00 2Y ID` (Y = Kanal 0-F)
   - Wird automatisch gesendet bei fallender Flanke an Eingang Y
+- **CMDSTATUS (0x30)**: Status eines Moduls
+  - Format: `00 30 ID inLo inHi outLo outHi` (entprellte Eingänge, Ausgänge)
+  - Wird sofort bei jeder Änderung von Ein- oder Ausgängen gesendet und sonst alle
+    10 s (39 × 256 ms). Der erste periodische Status kommt 2 + (ID & 0x1F) × 256 ms
+    nach dem Einschalten, so liegen die Module zeitlich versetzt.
+
+#### Senden mit mehreren Teilnehmenden (Multimaster)
+Flanken- und Statusframes sendet ein Modul von sich aus. Damit sich mehrere Module
+nicht gegenseitig stören:
+- **Carrier Sense:** Ein Frame geht erst hinaus, wenn der Bus 1 + (ID & 3) Ticks à 2 ms
+  still war, kein Frame gerade empfangen wird und keine eigene Antwort mehr läuft.
+- **Echo-Prüfung:** Das Modul hört sein eigenes Echo. Kommt der Frame nicht unverändert
+  zurück (3 stille Ticks ohne korrektes Echo), gilt er als kollidiert.
+- **Wiederholung:** nach 2 + (Zufall & 7) Ticks, höchstens 8 Versuche, dann wird der
+  Frame verworfen.
+- Antworten auf Anfragen werden sofort gesendet; die anfragende Stelle wartet auf sie.
+- Ein Master (Zentrale, Logger) sollte ebenfalls erst bei freiem Bus senden und
+  Statusframes in seinem Empfang erwarten.
+- Grenze: Die Nutzdaten des Statusframes haben noch keine Prüfsumme. Ein Teilnehmender,
+  der mitten in einem Frame zu hören beginnt, kann ein Nutzdatenbyte `00` als Startbyte
+  missdeuten. Abhilfe bringt die geplante CRC in jedem Frame.
 
 #### Hausautomatisierung
 - **CMDSOFF (0x4Y)**: Komfort-Aus
