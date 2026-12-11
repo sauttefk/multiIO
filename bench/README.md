@@ -67,6 +67,13 @@ zurückgelesen. Die Geräte-ID (Byte 0) lässt sich so nicht ändern. Während d
 Schreibens schaltet das Modul die Motor- und Richtungsausgänge (Jalousie,
 Markise, Fenster) aus; Lichter bleiben.
 
+Vor dem Schreiben wird die Tabelle geprüft. Eine ungültige Tabelle (unbekanntes
+Modusbyte, keine Endekennung) wird abgelehnt, außer mit `--force`. Nur ein Hinweis
+ohne Ablehnung kommt, wenn Einträge desselben Motorausgangs unterschiedliche
+Zeiten haben: Die Firmware führt einen Zustand je Motor, und die Fahrzeit setzt
+der Eintrag, der den Zustandswechsel ausführt, nicht unbedingt der des gedrückten
+Tasters.
+
 ## Host-Temperatur (`host/`)
 
 Der Orange Pi ist zweimal ausgefallen, während ein PICkit die Module

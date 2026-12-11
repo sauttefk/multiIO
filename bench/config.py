@@ -143,6 +143,33 @@ def check_table(img):
     return problems
 
 
+MOTOR_MODES = {0x0D: "Markise", 0x0E: "Jalousie", 0x0F: "Fenster"}
+
+
+def table_warnings(img):
+    """Hinweise, die das Schreiben nicht verhindern: Einträge desselben Motorausgangs mit
+    unterschiedlichen Zeiten. Die Firmware führt einen Zustand je Motorausgang; die Zeit
+    setzt der Eintrag, der den Zustandswechsel gerade ausführt, also nicht unbedingt der
+    Eintrag des gedrückten Tasters."""
+    p, times = ACTIONBASE, {}
+    while p < len(img) and img[p]:
+        m = img[p]
+        n = (LEN_PRESC if m & 0xF0 else LEN_NOPRESC)[m & 0x0F]
+        if n == 0 or p + n > len(img):
+            break
+        if (m & 0x0F) in MOTOR_MODES:
+            key = (m & 0x0F, img[p + 1] & 0x0F)
+            times.setdefault(key, []).append((p, m >> 4, img[p + 4]))
+        p += n
+    out = []
+    for (mode, outp), entries in sorted(times.items()):
+        if len({(pr, d) for _, pr, d in entries}) > 1:
+            out.append("%s an Ausgang %d: Einträge mit unterschiedlichen Zeiten (%s)" % (
+                MOTOR_MODES[mode], outp,
+                ", ".join("Adr. %d: Vorteiler %x, Wert %02x" % e for e in entries)))
+    return out
+
+
 def changed_blocks(cur, new):
     out = []
     for b in range(16):
@@ -156,6 +183,8 @@ def write_image(bus, dev, new, log=print, force=False):
     problems = check_table(new)
     if problems and not force:
         raise ImageRejected("Abbild abgelehnt: " + "; ".join(problems))
+    for w in table_warnings(new):
+        log("Hinweis: " + w)
     cur = read_all(bus, dev)
     todo = changed_blocks(cur, new)
     if not todo:
@@ -214,6 +243,8 @@ def main():
             for prob in check_table(new):
                 print("Warnung: %s" % prob)
             if args.cmd == "diff":
+                for w in table_warnings(new):
+                    print("Hinweis: %s" % w)
                 d = changed_blocks(read_all(bus, args.id), new)
                 print("abweichende Bloecke: %s" % (d or "keine"))
                 sys.exit(1 if d else 0)
