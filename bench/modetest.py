@@ -63,6 +63,24 @@ def strip_status(rx, sink=None):
     return bytes(out)
 
 
+def strip_stream(buf, sink=None):
+    """Wie strip_status, aber fuer einen laufenden Strom: (Bytes ohne Statusframes,
+    Rest). Der Rest ist ein am Ende angefangener Statusframe, der noch fehlt."""
+    out, i = bytearray(), 0
+    while i < len(buf):
+        f = buf[i:i + STATUS_LEN]
+        if f[0] == 0 and (len(f) < 2 or f[1] == 0x30) and (len(f) < 3 or f[2] in STATUS_IDS):
+            if len(f) < STATUS_LEN:
+                return bytes(out), bytes(buf[i:])
+            if sink is not None:
+                sink.append((time.time(), f[2], f[3] | f[4] << 8, f[5] | f[6] << 8))
+            i += STATUS_LEN
+            continue
+        out.append(buf[i])
+        i += 1
+    return bytes(out), b""
+
+
 def status_pending(rx):
     """True, wenn rx mit einem angefangenen Statusframe (mindestens 00 30 ID) endet.
     Kuerzere Reste (00, 00 30) zaehlen nicht: Antworten enden oft auf 00."""
@@ -75,9 +93,13 @@ def status_pending(rx):
 class Bus:
     def __init__(self, port):
         self.s = serial.Serial(port, 38400, timeout=0.01)
+        try:
+            self.s.set_low_latency_mode(True)   # FTDI: 1 ms statt 16 ms USB-Latenz
+        except (AttributeError, ValueError, OSError):
+            pass
         self.status = []        # (Zeit, ID, Eingaenge, Ausgaenge) mitgelesener Statusframes
 
-    def quiet(self, gap=0.006, maxwait=0.3):
+    def quiet(self, gap=0.015, maxwait=0.3):
         """Carrier Sense des Hosts: warten, bis `gap` s nichts empfangen wurde."""
         self.s.timeout = gap
         rx, end = b"", time.time() + maxwait

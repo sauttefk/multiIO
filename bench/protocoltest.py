@@ -11,7 +11,8 @@ import argparse
 import sys
 import time
 
-from modetest import Bus, check_host_temp, strip_status
+from modetest import Bus, check_host_temp, strip_status, strip_stream
+import threading
 import config
 
 A, B = 0x4F, 0x4E
@@ -30,12 +31,18 @@ class Check:
 
 
 def listen(bus, seconds, keep_status=False):
-    """Mithoeren; Statusframes landen in bus.status, ausser keep_status."""
+    """Mithoeren; Statusframes landen mit Empfangszeit in bus.status, ausser keep_status."""
     end = time.time() + seconds
-    rx = b""
+    rx, out, pend = b"", b"", b""
     while time.time() < end:
-        rx += bus.s.read(64)
-    return rx if keep_status else strip_status(rx, bus.status)
+        d = bus.s.read(64)
+        rx += d
+        if not keep_status and d:
+            o, pend = strip_stream(pend + d, bus.status)   # angefangenen Frame zurueckhalten
+            out += o
+    if keep_status:
+        return rx
+    return out + strip_status(pend, bus.status)
 
 
 def raw(bus, data, seconds=0.3, tries=3):
@@ -315,11 +322,13 @@ def run(bus, c, quick=False):
         bus.quiet()
         jam = bytes([0xFF]) * int(38400 / 10 * 11)
         bus.status.clear()
-        bus.s.write(jam)
+        wr = threading.Thread(target=lambda: (bus.s.write(jam), bus.s.flush()))
+        wr.start()                          # schreiben blockiert: parallel lesen
         rx = b""
-        end = time.time() + 11.5
+        end = time.time() + 12.5
         while time.time() < end and len(rx) < len(jam):
             rx += bus.s.read(4096)
+        wr.join()
         t_end = time.time()
         c("Bus belegt: kein Modul sendet dazwischen (Echo unveraendert)", rx == jam,
           "%d von %d Byte, %d abweichend" % (len(rx), len(jam), sum(x != 0xFF for x in rx)))

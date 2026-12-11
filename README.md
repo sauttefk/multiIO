@@ -171,8 +171,13 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 #### Senden mit mehreren Teilnehmenden (Multimaster)
 Flanken- und Statusframes sendet ein Modul von sich aus. Damit sich mehrere Module
 nicht gegenseitig stören:
-- **Carrier Sense:** Ein Frame geht erst hinaus, wenn der Bus 1 + (ID & 3) Ticks à 2 ms
-  still war, kein Frame gerade empfangen wird und keine eigene Antwort mehr läuft.
+- **Carrier Sense:** Ein Frame geht erst hinaus, wenn der Bus 2 + (ID & 3) Ticks à 2 ms
+  still war, kein Frame gerade empfangen wird, keine eigene Antwort mehr läuft und die
+  RX-Leitung in diesem Moment Ruhepegel hat. Zwischen 50 und 58 ms Stille (Empfangende
+  verwerfen gerade unvollständige Frames) beginnt kein Frame.
+- **Grenze:** Beginnen zwei Teilnehmende auf wenige µs gleichzeitig, kann ein Treiber den
+  anderen überdecken. Dann sieht der Sender sein Echo korrekt, obwohl die anderen einen
+  anderen Frame empfangen haben. Die Echo-Prüfung erkennt also nicht jede Kollision.
 - **Echo-Prüfung:** Das Modul hört sein eigenes Echo. Kommt der Frame nicht unverändert
   zurück (3 stille Ticks ohne korrektes Echo), gilt er als kollidiert.
 - **Wiederholung:** nach 2 + (Zufall & 7) Ticks, höchstens 8 Versuche, dann wird der

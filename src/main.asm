@@ -131,7 +131,7 @@ parseRx
 
 parseRx0        movfw   skipRxCnt       ; check if we are still skipping payload of a frame
                 bz      parseRx0a       ; (the interrupt routine discards it)
-                movlw   RXTIMEOUT
+                movlw   SKIPTIMEOUT
                 subwf   rxIdle,w
                 bnc     parseRxX        ; still skipping: keep the main loop running
                 clrf    skipRxCnt       ; sender went silent: stop skipping
@@ -342,7 +342,7 @@ genScan         incf    msgID,F
                 movwf   txTries
                 movfw   deviceID
                 andlw   TXSLOTS
-                addlw   0x01
+                addlw   0x02            ; >= 2 ticks: at least 2 ms of silence
                 movwf   txWait
                 goto    mainLoop2
 
@@ -382,6 +382,8 @@ txPending       btfsc   txFrame,7
                 goto    txEcho
                 tstf    rxCount         ; a frame is being received
                 bnz     mainLoop2
+                tstf    skipRxCnt       ; payload of a frame still expected
+                bnz     mainLoop2
                 tstf    rxNum           ; received bytes not parsed yet
                 bnz     mainLoop2
                 tstf    txNum           ; an answer is still going out
@@ -389,6 +391,14 @@ txPending       btfsc   txFrame,7
                 movfw   txWait          ; carrier sense: bus silent long enough?
                 subwf   rxIdle,w
                 bnc     mainLoop2
+                movlw   RXTIMEOUT       ; not while receivers may just be dropping an
+                subwf   rxIdle,w        ; incomplete frame: silence RXTIMEOUT..SKIPTIMEOUT
+                bnc     txSend
+                movlw   SKIPTIMEOUT
+                subwf   rxIdle,w
+                bnc     mainLoop2
+txSend          btfss   PORTC,7         ; RX line low: a byte is starting right now
+                goto    mainLoop2
                 clrf    rxIdle          ; echo timeout counts from here
                 bsf     txFrame,7
                 movlw   STARTBYTE
@@ -483,7 +493,7 @@ statDue         banksel txFrame
                 movwf   txTries
                 movfw   deviceID
                 andlw   TXSLOTS
-                addlw   0x01
+                addlw   0x02
                 movwf   txWait
                 ;}
 

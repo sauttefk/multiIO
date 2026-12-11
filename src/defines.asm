@@ -82,7 +82,9 @@ DEFINES         ;{
                          ; eeprom bytes 0..2 (device ID, saved outputs) are never written.
 #define CFGBLKSKIP  .18  ; bytes after ID in CMDCGACK/CMDCSET: blk, 16 data, crc
 #define RXTIMEOUT   .25  ; silent gap (2 ms ticks) after which an incomplete frame is dropped
-#define TXSLOTS     0x03 ; event frames: bus silent for 1 + (ID & TXSLOTS) ticks before sending
+#define SKIPTIMEOUT .29  ; others stop skipping a frame's payload later than its receiver gives
+                         ; up waiting for it (RXTIMEOUT), so they never send into its payload
+#define TXSLOTS     0x03 ; event frames: bus silent for 2 + (ID & TXSLOTS) ticks before sending
 #define TXBACKOFF   0x07 ; after a collision: 2 + (random & TXBACKOFF) ticks
 #define ECHOTICKS   .3   ; no correct echo after this silence (2 ms ticks): collision
 #define TXTRIES     .8   ; sends of one event frame before it is dropped
