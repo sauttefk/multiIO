@@ -36,9 +36,14 @@ python3 test_hclogger.py /tmp/hc1 /tmp/hc2
 
 `-f` mit einer Datei oder FIFO statt eines tty spielt einen Bytestrom ab (für Tests).
 
-## Einspielen auf hal9000 (noch nicht geschehen)
+## Einspielen auf hal9000
 
-Erst wenn freigegeben; für die neue Firmware mit `-DPROTO_V2` bauen.
+Stand: V1 (ohne `-DPROTO_V2`) seit 2026-12-12 00:24 installiert, gebaut in
+`/root/eltakoMS/hcLogger-2026-12-12/`; das Programm von 2018 liegt als
+`/usr/local/sbin/hcLogger.2018-06-19`. Zurück: `systemctl stop hcLogger`, diese Datei
+nach `/usr/local/sbin/hcLogger` kopieren, `systemctl start hcLogger`.
+
+Für die neue Firmware mit `-DPROTO_V2` bauen, gleichzeitig mit dem Flashen der Module.
 
 ```sh
 cd /root/eltakoMS && cp hcLogger.c hcLogger.c.$(date +%F)   # Sicherung
