@@ -7,7 +7,8 @@ Protokoll (Firmware ab Branch config-bus):
   blk = 0..15 (EEPROM-Adresse blk*16), crc = CRC8 Dallas/Maxim ueber ID, blk, d0..d15.
   Die Bytes 0..2 (Geraete-ID, gesicherte Ausgaenge) schreibt die Firmware nie.
   Bei aktiver Tabelle (Byte 3 != 0) nimmt die Firmware nur Block 0 mit Byte 3 = 0 an.
-  Nach jedem angenommenen Schreibblock schaltet das Modul alle Ausgaenge aus.
+  Nach jedem angenommenen Schreibblock schaltet das Modul die Motor- und Richtungs-
+  ausgaenge von Jalousie, Markise und Fenster aus (alte und neue Tabelle).
 
 Schreibreihenfolge von `write`, damit ein Abbruch keine halbe Tabelle aktiv laesst:
   1. Block 0 mit Byte 3 = 0 schreiben: Tabelle leer, das Modul fuehrt keine Aktionen aus.

@@ -199,8 +199,11 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
   - Solange die Tabelle aktiv ist (Byte 3 ≠ 0), nimmt das Modul nur Block 0 mit
     Byte 3 = 0 an. Das hält die Auswertung der Tabelle an, bis Block 0 zuletzt mit
     dem echten Byte 3 geschrieben wird; eine halb geschriebene Tabelle wird nie ausgewertet.
-  - Nach einem angenommenen Block schaltet das Modul alle Ausgänge aus und
-    verwirft den Zustand der Funktionen (laufende Zeiten).
+  - Nach einem angenommenen Block schaltet das Modul die Motor- und Richtungsausgänge
+    von Jalousie, Markise und Fenster aus (laut alter und neuer Tabelle) und verwirft
+    den Zustand der Funktionen (laufende Zeiten). Andere Ausgänge bleiben.
+- Beim Einschalten und nach einem Bus-Reset (`0x02`) werden die gespeicherten
+  Ausgänge wiederhergestellt, Motor- und Richtungsausgänge aber nie.
 - crc = CRC8 Dallas/Maxim (Polynom 0x31, reflektiert) über ID, blk und d0..d15.
 - Werkzeug: `bench/config.py read|write|diff ID [abbild]`. Es schreibt so, dass ein
   Abbruch die Tabelle leer (Modul inaktiv) statt gemischt zurücklässt.

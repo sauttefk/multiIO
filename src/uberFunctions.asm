@@ -23,7 +23,8 @@ fReset          ;{
                 skpz
                 goto    parseRxE
 
-fReset1         longcall safeOutput
+fReset1         longcall motorsOff      ; saved outputs: lights yes, motors no
+                longcall safeOutput
                 clrf    PCLATH          ; goto below carries only 11 address bits
                 goto    0x0000
                 ;}
@@ -283,7 +284,9 @@ fWrConfig2      pcall   getRxTO         ; 16 data bytes into cfgBuf
                 banksel cfgBlk
                 bnz     fWrConfig5
 
-fWrConfig2a     clrf    cfgRxCnt
+fWrConfig2a     longcall motorsOff      ; motors of the table being replaced off
+                banksel cfgRxCnt
+                clrf    cfgRxCnt
 fWrConfig3      swapf   cfgBlk,w
                 iorwf   cfgRxCnt,w      ; eeprom address
                 movwf   temp3
@@ -307,9 +310,8 @@ fWrConfig4      incf    cfgRxCnt,f
                 btfss   cfgRxCnt,4
                 goto    fWrConfig3
 
-                clrf    outputLo        ; outputs off, function state cleared
-                clrf    outputHi
-                scall   clearRam2       ; (also clears cfgBuf, which is no longer needed)
+                longcall motorsOff      ; motors of the new table off, other outputs
+                scall   clearRam2       ; stay; function state cleared (also cfgBuf)
 
 fWrConfig5      movlw   0x0f
                 andwf   cfgBlk,f

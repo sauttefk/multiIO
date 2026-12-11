@@ -64,7 +64,8 @@ python3 config.py write 4f build/multiIO.device0x4f.hex
 `write` liest erst alles, schreibt nur geänderte Blöcke und deaktiviert die
 Tabelle (Byte 3 = 0), bis der letzte Block sitzt; zum Schluss wird alles
 zurückgelesen. Die Geräte-ID (Byte 0) lässt sich so nicht ändern. Während des
-Schreibens schaltet das Modul seine Ausgänge aus.
+Schreibens schaltet das Modul die Motor- und Richtungsausgänge (Jalousie,
+Markise, Fenster) aus; Lichter bleiben.
 
 ## Host-Temperatur (`host/`)
 

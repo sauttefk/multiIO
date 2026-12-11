@@ -241,6 +241,28 @@ def run(bus, c, quick=False):
         c("Jalousie kein Retrigger: nach T3 (66 s ab Start) aus", a == 0x0000, "A=%s" % h(a))
         raw(bus, [0x00, 0x01, A], 0.1)
 
+    # 13a. Reset und Tabellenschreiben: Lichter bleiben, Motoren gehen aus.
+    #      0x4f: Eingang 3 -> Toggle Ausgang 5 (Licht); Jalousie Ausgang 8/9.
+    raw(bus, [0x00, 0x13, A], 0.05); raw(bus, [0x00, 0x23, A], 0.05)
+    raw(bus, [0x00, 0x7F, 0x02], 0.4)     # Jalousie ab: 0x0300
+    a = bus.outputs(A)
+    c("vor Reset: Licht an, Jalousie faehrt", a == 0x0320, "A=%s" % h(a))
+    raw(bus, [0x00, 0x02, A], 0.8)
+    a = bus.outputs(A)
+    c("nach Reset: Licht wieder an, Motor und Richtung aus", a == 0x0020, "A=%s" % h(a))
+    blk0 = config.read_block(bus, A, 0)
+    c("gespeicherte Ausgaenge ohne Motorbits", blk0[1:3] == bytes([0x20, 0x00]), blk0[1:3].hex())
+    raw(bus, [0x00, 0x7F, 0x02], 0.4)
+    img = config.read_all(bus, A)
+    mod = bytearray(img); mod[0xF0] ^= 0x01          # Block 15 aendern (ausserhalb der Tabelle)
+    config.write_image(bus, A, bytes(mod), log=lambda s: None)
+    a = bus.outputs(A)
+    c("nach Tabellenschreiben: Licht an, Motor und Richtung aus", a == 0x0020, "A=%s" % h(a))
+    config.write_image(bus, A, img, log=lambda s: None)
+    raw(bus, [0x00, 0x01, 0xFF], 0.1)
+    raw(bus, [0x00, 0x02, A], 0.8)                    # gespeicherte Ausgaenge wieder 0
+    c("0x4f wiederhergestellt", config.read_all(bus, A)[3:] == img[3:])
+
     # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
     raw(bus, [0x00, 0x02, B], 0.5)
     c("Reset von 0x4e: antwortet danach wieder", alive(bus, B))

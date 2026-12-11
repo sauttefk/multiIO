@@ -142,6 +142,48 @@ dispatchLoop5   movfw   funcPrescMode
                 goto    fBlind          ; mode e - blind (output1: on/off output2: up/down)
                 goto    fWindow         ; mode f - window (output1: open output2: close)
 
+motorsOff       ;{
+; Switch off the outputs of all blind, awning and window entries (modes d, e, f)
+; of the action table in eeprom: motor power and direction must never come back
+; on without the function that times them (after a reset, a power cycle or a
+; table change). Lights and other outputs are left alone.
+; uses: paramPtr1, funcPrescMode, funcOutBits, temp1, temp2
+                banksel paramPtr1
+                movlw   actionbase
+                movwf   paramPtr1
+motorsOff1      movfw   paramPtr1
+                pcall   eeRead
+                banksel funcPrescMode
+                movwf   funcPrescMode
+                tstf    funcPrescMode
+                skpnz
+                return                  ; end of table
+                pcall   numParameter
+                movwf   temp1
+                tstf    temp1
+                skpnz
+                return                  ; unknown mode: the table ends here (as in dispatch)
+                movfw   funcPrescMode
+                andlw   0x0f
+                addlw   -0x0d
+                bnc     motorsOff2      ; not blind/awning/window
+                movlw   output
+                addwf   paramPtr1,w
+                pcall   eeRead
+                banksel funcOutBits
+                movwf   funcOutBits
+                pcall   genBitmask      ; output 1 (low nibble)
+                outputOff
+                swapf   funcOutBits,w
+                pcall   genBitmask      ; output 2 (high nibble)
+                outputOff
+motorsOff2      movfw   temp1
+                addwf   paramPtr1,f
+                skpnc
+                return                  ; ran past the end of the eeprom
+                goto    motorsOff1
+                ;}
+
 dispatchCont    pcall   numParameter
                 addwf   paramPtr1,f
                 goto    dispatchLoop

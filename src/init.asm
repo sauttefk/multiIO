@@ -395,6 +395,7 @@ initParams      ;{
                 scall   eeRead          ; get high byte of output from eeprom
                 banksel outputHi
                 movwf   outputHi
+                scall   motorsOff       ; never restore motor/direction outputs
 
  if revision >= 4
                 bsf     PORTB,6         ; reset display counter
