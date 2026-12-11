@@ -23,6 +23,9 @@ dispatchLoop    movlw   prescale_Mode
 
                 pcall   numParameter    ; number of eeprom parameters
                 movwf   temp1
+                tstf    temp1           ; unknown mode (7, a, b, c, or X0): its length is
+                skpnz                   ; unknown, so stop evaluating the table here
+                return                  ; instead of looping on it forever
 
                 bcf     funcUber,5      ; clear second input matched semaphore
 
@@ -88,6 +91,10 @@ dispatchLoop2   movfw   temp1           ; number of eeprom parameters
 dispatchLoop3   movfw   temp1           ; number of eeprom parameters
                 xorlw   0x06
                 bnz     dispatchCont    ; no device ID2 parameter needed
+                movfw   funcPrescMode
+                andlw   0x0f
+                xorlw   0x09            ; blinker: byte 5 is the off time T2,
+                bz      dispatchCont    ; not a second device ID
 
                 movlw   devID2
                 addwf   paramPtr1,w

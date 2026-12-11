@@ -5,7 +5,7 @@ Gleicher Aufbau wie modetest.py: Modul A = 0x4f, Modul B = 0x4e, 38400 Baud,
 Module frisch eingeschaltet. Die Erwartungen beschreiben das korrigierte
 Verhalten; mit der Firmware vor den Korrekturen schlagen einzelne Tests fehl.
 
-Aufruf:  protocoltest.py [--port /dev/ttyUSB0]
+Aufruf:  protocoltest.py [--port /dev/ttyUSB0] [--quick]
 """
 import argparse
 import sys
@@ -53,7 +53,7 @@ def alive(bus, dev):
     return raw(bus, [0x00, 0x04, dev], 0.1) == bytes([0x00, 0x03, dev])
 
 
-def run(bus, c):
+def run(bus, c, quick=False):
     c("Ausgangslage: beide antworten, Ausgaenge 0",
       alive(bus, A) and alive(bus, B) and bus.outputs(A) == 0 and bus.outputs(B) == 0)
 
@@ -63,8 +63,9 @@ def run(bus, c):
     a = bus.outputs(A)
     c("Zeit setzen fuer 0x4e laesst 0x4f unberuehrt", a == 0, "A=%s" % (a if a is None else "%04x" % a))
     r = raw(bus, [0x00, 0x0A, B], 0.15)
-    ok = len(r) == 8 and r[:3] == bytes([0x00, 0x0B, B]) and r[5:8] == bytes([A, 0x00, 0x00])
-    c("0x4e hat die gesetzte Zeit uebernommen", ok, r.hex(" "))
+    tb = int.from_bytes(r[3:8], "little") if len(r) == 8 else None
+    ok = r[:3] == bytes([0x00, 0x0B, B]) and tb is not None and 0 < tb < 0x4F9400
+    c("Zeit setzen wird ignoriert (laufende Zeiten bleiben gueltig)", ok, r.hex(" "))
     raw(bus, [0x00, 0x84, A], 0.05)     # aufraeumen, falls Ausgang 4 doch gesetzt wurde
 
     # 2. Ein einzelnes Fremdbyte ausserhalb eines Frames darf nicht das naechste Byte
@@ -86,6 +87,22 @@ def run(bus, c):
     #    Ebenso ein abgebrochener Kopf (00 04 ohne ID).
     raw(bus, [0x00, 0x04], 0.1)
     c("abgebrochener Kopf wird verworfen", alive(bus, A))
+
+    #    Abgeschnittenes "Ausgaenge schreiben" (00 05 ID lo, hi fehlt) blockiert nichts.
+    raw(bus, [0x00, 0x05, B, 0xFF], 0.15)
+    b = bus.outputs(B)
+    c("abgeschnittenes 00 05: 0x4e antwortet, Ausgaenge unveraendert", b == 0, "B=%s" % b)
+    #    Gruppenbefehle (0x50-0x5E/0x70-0x7E) sind nicht implementiert und duerfen
+    #    nicht wie globale Befehle wirken: 00 72 08 waere sonst "alle Markisen auf".
+    raw(bus, [0x00, 0x72, 0x08], 0.3)
+    a = bus.outputs(A)
+    c("Gruppenbefehl 00 72 08 wirkt nicht global", a == 0, "A=%04x" % a)
+    #    Blinker (0x4f Ausgang 2, Eintrag ...,0x04,0x04): Byte 5 ist die Aus-Zeit,
+    #    keine zweite Geraete-ID. Flanke von Geraet 0x04 darf nichts starten.
+    raw(bus, [0x00, 0x10, 0x04], 0.6)
+    a = bus.outputs(A)
+    raw(bus, [0x00, 0x20, 0x04], 0.05)
+    c("Flanke von Fremdgeraet 0x04 startet den Blinker nicht", a == 0, "A=%04x" % a)
 
     # 5. Konfiguration blockweise lesen: CRC stimmt, Bytes 0..2 = ID und Ausgaenge.
     img_b = config.read_all(bus, B)
@@ -139,12 +156,46 @@ def run(bus, c):
     c("Ausgangszustand von 0x4e wiederhergestellt", config.read_all(bus, B) == img_b)
     a, b = bus.outputs(A), bus.outputs(B)
     c("danach Ausgaenge 0", a == 0 and b == 0, "A=%s B=%s" % (a, b))
+
+    # 11. Ungueltiger Modus (7) in der Tabelle darf das Modul nicht aufhaengen.
+    off = bytearray(img_b[:16]); off[3] = 0
+    config.write_block(bus, B, 0, off)
+    bad = bytearray(img_b[:16]); bad[3] = 0x07          # erster Eintrag: Modus 7
+    config.write_block(bus, B, 0, bad)
+    raw(bus, [0x00, 0x13, 0x01], 0.2)                    # Flanke eines fremden Geraets
+    c("Modus 7 in der Tabelle: 0x4e antwortet weiter", alive(bus, B))
+    c("config.py lehnt ein Abbild mit Modus 7 ab", bool(config.check_table(bytes(bad) + img_b[16:])))
+    config.write_image(bus, B, img_b, log=lambda s: None)
+    c("Tabelle von 0x4e wiederhergestellt", config.read_all(bus, B) == img_b)
+
+    # 12. Markise ueber Busbefehle (0x4f: Ausgang 14 = Motor, 15 = Richtung auf; T3 = 66 s).
+    #     Frueher setzte der Befehl den Zustand nicht: Motor lief bis zum naechsten Tastendruck.
+    raw(bus, [0x00, 0x5F, 0x08], 0.3)
+    a = bus.outputs(A)
+    c("global Markise zu: Motor an, Richtung zu", a == 0x4000, "A=%04x" % a)
+    t_start = time.time()
+    raw(bus, [0x00, 0x7F, 0x08], 0.02)
+    a = bus.outputs(A)
+    c("global Markise auf waehrend zu: erst Stopp", a == 0x0000, "A=%04x" % a)
+    time.sleep(0.6)
+    a = bus.outputs(A)
+    c("nach Schutzpause: Motor an, Richtung auf", a == 0xC000, "A=%04x" % a)
+    t_start = time.time()
+    raw(bus, [0x00, 0x6F, A], 0.3)        # 0x6Y: "auf" fuer Ausgang 15 (gleiche Richtung)
+    a = bus.outputs(A)
+    c("Einzelbefehl auf, gleiche Richtung: laeuft weiter", a == 0xC000, "A=%04x" % a)
+    if not quick:
+        time.sleep(max(0, t_start + 68 - time.time()))
+        a = bus.outputs(A)
+        c("nach T3 (66 s): Motor aus", a == 0x0000, "A=%04x" % a)
+    raw(bus, [0x00, 0x01, A], 0.1)        # aufraeumen
     return img_b, img_a
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", default="/dev/ttyUSB0")
+    ap.add_argument("--quick", action="store_true", help="ohne 66-s-Wartezeit bei der Markise")
     ap.add_argument("--dump", help="EEPROM-Abbilder (0x4e, 0x4f) als Hexstring in diese Datei schreiben")
     args = ap.parse_args()
     temp = check_host_temp(70)
@@ -152,7 +203,7 @@ def main():
         print("Host-CPU %.0f C" % temp)
     bus, c = Bus(args.port), Check()
     try:
-        r, r2 = run(bus, c)
+        r, r2 = run(bus, c, args.quick)
         if args.dump:
             with open(args.dump, "w") as fh:
                 fh.write(r.hex() + "\n" + r2.hex() + "\n")

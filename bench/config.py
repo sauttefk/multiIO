@@ -114,6 +114,29 @@ def load_image(path):
     return bytes(img)
 
 
+# Eintragslaengen je Modus wie numParameter in src/dispatch.asm; 0 = ungueltig
+LEN_NOPRESC = [0, 4, 2, 2, 4, 4, 4, 0, 5, 6, 0, 0, 0, 6, 6, 6]
+LEN_PRESC = [0, 4, 2, 2, 5, 5, 5, 0, 5, 6, 0, 0, 0, 6, 6, 6]
+
+
+def check_table(img):
+    """Aktionstabelle ab Byte 3 durchlaufen; Liste der Probleme (leer = in Ordnung)."""
+    p, problems = ACTIONBASE, []
+    while True:
+        if p >= len(img):
+            problems.append("Tabelle ohne Endekennung (Modusbyte 0)")
+            break
+        m = img[p]
+        if m == 0:
+            break
+        n = (LEN_PRESC if m & 0xF0 else LEN_NOPRESC)[m & 0x0F]
+        if n == 0:
+            problems.append("Adresse %d: Modusbyte %02x ist ungueltig (Firmware wertet ab hier nichts aus)" % (p, m))
+            break
+        p += n
+    return problems
+
+
 def changed_blocks(cur, new):
     out = []
     for b in range(16):
@@ -123,7 +146,10 @@ def changed_blocks(cur, new):
     return out
 
 
-def write_image(bus, dev, new, log=print):
+def write_image(bus, dev, new, log=print, force=False):
+    problems = check_table(new)
+    if problems and not force:
+        raise ConfigError("Abbild abgelehnt: " + "; ".join(problems))
     cur = read_all(bus, dev)
     todo = changed_blocks(cur, new)
     if not todo:
@@ -178,6 +204,8 @@ def main():
             if not args.image:
                 raise SystemExit("Abbild fehlt")
             new = load_image(args.image)
+            for prob in check_table(new):
+                print("Warnung: %s" % prob)
             if args.cmd == "diff":
                 d = changed_blocks(read_all(bus, args.id), new)
                 print("abweichende Bloecke: %s" % (d or "keine"))

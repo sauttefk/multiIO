@@ -37,7 +37,7 @@ DEFINES         ;{
 ; mode 4 - 4 toggle light
 ; mode 5 - 4 light toggle dual outputs
 ; mode 6 - 5 two stage light (output1: 1st stage output1+2 2nd stage)
-; mode 7 - 1 nop
+; mode 7 - unused: ends the table evaluation
 ; mode 8 - 5 retriggerable timer
 ; mode 9 - 5 blinker
 ; mode a - 1 nop
@@ -69,7 +69,7 @@ DEFINES         ;{
 #define CMDORD      0x07 ;| 0x07  | ID    |       |       |  ok  | read outputs on device ID
 #define CMDIOANS    0x08 ;| 0x08  | ID    | lbyte | hbyte |  ok  | 2 bytes read inputs answer
 
-#define CMDTSET     0x09 ;| 0x09  | ID    |       |       |  ok  | write time of device ID
+#define CMDTSET     0x09 ;| 0x09  | ID    |       |       |  ok  | write time of device ID (ignored, 5 bytes skipped)
                          ;| 0x09  | 0xFF  |       |       |  ok  | write time global
 #define CMDTGET     0x0A ;| 0x0A  | ID    |       |       |  ok  | read time of device ID
 #define CMDTGACK    0x0B ;| 0x0B  | ID    |       |       |  ok  | 5 bytes read time answer
@@ -92,7 +92,7 @@ DEFINES         ;{
 #define CMDGOFF     0x50 ;| 0x5G  | GG    |       |       | XXXX | blinds up/windows close/lights off group GGG
 #define CMDAOFF     0x5F ;| 0x5F  | 0x01  |       |       |  ok  | lights off global (byte2 is bitmask)
                          ;| 0x5F  | 0x02  |       |       |  ok  | blinds up global (byte2 is bitmask)
-                         ;| 0x4F  | 0x04  |       |       |  ok  | windows close global (byte2 is bitmask)
+                         ;| 0x5F  | 0x04  |       |       |  ok  | windows close global (byte2 is bitmask)
                          ;| 0x5F  | 0x08  |       |       |  ok  | awning close global (byte2 is bitmask)
 
 #define CMDSON      0x60 ;| 0x6Y  | ID    |       |       |  ok  | blinds down/windows open/lights on output Y on device ID

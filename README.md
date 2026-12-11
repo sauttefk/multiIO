@@ -170,12 +170,8 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 - **CMDSON (0x6Y)**: Komfort-Ein
   - Format: `00 6Y ID` (Y = Kanal 0-F)
   - Kontext-abhängig: Jalousien⬇️/Fenster🔓/Licht💡⬆️
-- **CMDGOFF (0x5G)**: Gruppensteuerung Aus
-  - Format: `00 5G GG` (G = Gruppencode)
-  - Schaltet alle Geräte einer Gruppe aus
-- **CMDGON (0x7G)**: Gruppensteuerung Ein
-  - Format: `00 7G GG` (G = Gruppencode)
-  - Schaltet alle Geräte einer Gruppe ein
+- **CMDGOFF (0x5G)** / **CMDGON (0x7G)**, G = 0–E: Gruppensteuerung,
+  **nicht implementiert**; die Firmware ignoriert diese Befehle.
 - **CMDAOFF (0x5F)**: Globaler Licht-Aus
   - Format: `00 5F 01`
   - Schaltet alle Lichter im System aus
@@ -184,11 +180,14 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
   - Schaltet alle Lichter im System ein
 
 #### Zeit- und Konfiguration
-- **CMDTSET (0x09)**: RTC Zeit setzen
-  - Format: `00 09 ID SS MM HH DD MM` (5 Bytes: Sek/Min/Std/Tag/Monat)
-- **CMDTGET (0x0A)**: RTC Zeit lesen
+- **CMDTSET (0x09)**: Zeit setzen, **wird ignoriert**
+  - Format: `00 09 ID t0 t1 t2 t3 t4`
+  - Die „Zeit“ ist ein Millisekundenzähler seit dem Einschalten (40 Bit, Low-Byte
+    zuerst), kein Datum. Laufende Funktionen speichern darin absolute Ablaufzeiten;
+    ein Verstellen würde Motorlaufzeiten verlängern oder abbrechen.
+- **CMDTGET (0x0A)**: Zeit lesen
   - Format: `00 0A ID`
-  - Antwort: `00 0B ID SS MM HH DD MM` (aktuelle Zeit)
+  - Antwort: `00 0B ID t0 t1 t2 t3 t4` (Millisekunden seit dem Einschalten)
 - **CMDCGET (0x0C)**: einen 16-Byte-Block des EEPROMs lesen
   - Format: `00 0C ID blk` (blk = 0–15, EEPROM-Adresse blk·16)
   - Antwort: `00 0D ID blk d0..d15 crc`
@@ -213,9 +212,11 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 Jeder Ausgang kann individuell in verschiedenen Modi betrieben werden. Die Konfiguration erfolgt über EEPROM-Parameter:
 
 ### Grundmodi
-- **Mode 0 - Exit (1 Ausgang)**
-  - Einfacher Taster-Ausgang für Türöffner
-  - Kurzer Impuls bei Aktivierung
+- **Mode 0 - Tabellenende**
+  - Ein Modusbyte 0 beendet die Aktionstabelle.
+  - Modi 7, a, b, c sind nicht belegt: Ein solcher Eintrag beendet die
+    Auswertung ebenfalls (seine Länge ist unbekannt); `bench/config.py`
+    lehnt solche Tabellen ab.
 
 - **Mode 1 - Passthrough (4 Ausgänge)**
   - Direkte 1:1 Weiterleitung von Eingängen zu Ausgängen

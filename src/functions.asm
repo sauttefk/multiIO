@@ -529,6 +529,13 @@ fAwningA        btfsc   funcSemaphore,6 ; check for awning closing
                 xorwf   INDF,w          ; test for state 02
                 bz      fAwningS02
 
+                movlw   0x03
+                xorwf   INDF,w          ; state 03: protection interval, then close
+                bz      fAwningS02
+                movlw   0x04
+                xorwf   INDF,w          ; state 04: protection interval, then open
+                bz      fAwningS02
+
                 goto    fAwningStop     ; nothing matched; set state 00
 
 fAwningS00      btfss   rxInput,4       ; check for pressed key (positive edge)
@@ -559,9 +566,11 @@ fAwningS01      btfsc   rxInput,4       ; check for pressed key (positive edge)
                 pcall   compareTime     ; check if delay T3 has elapsed
                 bc      dispatchCont    ; not yet
 
-fAwningStop     movfw   paramPtr2
-                movwf   FSR
-                movlw   0x02            ; next state S02 (protection interval)
+fAwningStop     movlw   0x02            ; next state S02 (protection interval)
+                movwf   funcNumParams
+fAwningStop1    movfw   paramPtr2       ; enter with the next state in funcNumParams:
+                movwf   FSR             ; 2 = idle afterwards, 3/4 = close/open afterwards
+                movfw   funcNumParams
                 movwf   INDF
 
                 movfw   funcOutBits
@@ -592,17 +601,65 @@ fAwningS02      btfsc   rxInput,4       ; check for pressed key (positive edge)
 
                 movfw   paramPtr2
                 movwf   FSR
+                movfw   INDF
+                movwf   funcNumParams   ; 3/4: a close/open command is pending
+                xorlw   0x03
+                bz      fAwningGo
+                movfw   funcNumParams
+                xorlw   0x04
+                bz      fAwningGo
                 clrf    INDF            ; next state is S00 (idle)
                 goto    dispatchCont
 
-fAwningC        swapf   funcOutBits,w   ; generate bitmask for close/open (upper nibble)
-                pcall   genBitmask
-                outputOff               ; switch close/open off (close)
-                goto    fAwningS00b
+; close/open command (global 0x5F/0x7F bit 3, or 0x4Y/0x6Y for our output):
+;   idle                    -> start at once in that direction (state S01, T3)
+;   running, same direction -> restart T3
+;   running, other direction-> stop, protection interval, then start (state 3/4)
+;   protection interval     -> start when it has elapsed (state 3/4)
+fAwningC        movlw   0x03            ; close
+                goto    fAwningCmd
+fAwningO        movlw   0x04            ; open
+fAwningCmd      movwf   funcNumParams
+                movfw   paramPtr2
+                movwf   FSR
+                tstf    INDF
+                bz      fAwningGo       ; idle
+                movlw   0x01
+                xorwf   INDF,w
+                bnz     fAwningCmd2     ; protection interval
 
-fAwningO        swapf   funcOutBits,w   ; generate bitmask for close/open (upper nibble)
+                swapf   funcOutBits,w   ; running: which direction?
                 pcall   genBitmask
+                movfw   outputLo
+                andwf   bitmaskLo,w
+                skpz
+                goto    fAwningCmd1     ; open output on: opening
+                movfw   outputHi
+                andwf   bitmaskHi,w
+                skpz
+                goto    fAwningCmd1
+                movlw   0x03            ; closing
+                goto    fAwningCmd1a
+fAwningCmd1     movlw   0x04            ; opening
+fAwningCmd1a    xorwf   funcNumParams,w
+                bz      fAwningGo       ; same direction: restart T3
+                goto    fAwningStop1    ; other direction: stop first
+
+fAwningCmd2     movfw   funcNumParams   ; start after the protection interval
+                movwf   INDF
+                goto    dispatchCont
+
+fAwningGo       movfw   paramPtr2       ; start in direction funcNumParams (3 close, 4 open)
+                movwf   FSR
+                movlw   0x01            ; state S01 (running)
+                movwf   INDF
+                swapf   funcOutBits,w   ; generate bitmask for close/open (upper nibble)
+                pcall   genBitmask
+                btfss   funcNumParams,2
+                goto    fAwningGo1
                 outputOn                ; switch close/open on (open)
+                goto    fAwningS00b
+fAwningGo1      outputOff               ; switch close/open off (close)
                 goto    fAwningS00b     ;}
 
 

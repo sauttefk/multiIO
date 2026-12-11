@@ -25,7 +25,8 @@ iTestTxIrq      btfss   PIR1,TXIF       ; test for serial transmit interrupt
                 clrf    STATUS
                 bcf     PIR1,TXIF       ; clear tx int flag
 
-iTestTimer2     btfss   PIE1,TMR2IE     ; test if timer2 500Hz interrupt is enabled
+iTestTimer2     bsf     STATUS,RP0      ; PIE1 is in bank 1
+                btfss   PIE1,TMR2IE     ; test if timer2 500Hz interrupt is enabled
                 goto    iExit           ; no, so exit ISR
                 bcf     STATUS,RP0      ; select SFR bank
                 btfss   PIR1,TMR2IF     ; test if timer2 rollover occurred

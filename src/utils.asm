@@ -97,9 +97,12 @@ genDelay1       clrc
                 rlf     temp1,f
                 rlf     temp2,f
                 rlf     temp3,f
+                rlf     temp4,f
+                rlf     temp5,f
                 addlw   -1
                 bnz     genDelay1
 
+                disableirq              ; the interrupt increments time
                 movf    time+0,w        ; add delay to current time
                 addwf   temp1,f
 
@@ -122,6 +125,7 @@ genDelay1       clrc
                 skpnc
                 incfsz  time+4,w
                 addwf   temp5,f
+                enableirq
 
                 bsf     STATUS,IRP      ; store the result
                 movfw   temp1

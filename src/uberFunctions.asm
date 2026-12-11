@@ -24,6 +24,7 @@ fReset          ;{
                 goto    parseRxE
 
 fReset1         longcall safeOutput
+                clrf    PCLATH          ; goto below carries only 11 address bits
                 goto    0x0000
                 ;}
 
@@ -57,7 +58,10 @@ fOff            ;{
                 bsf     funcUber,4      ; use the output
                 goto    fOff2
 
-fOff1           movfw   rxByte2
+fOff1           movfw   rxByte1
+                xorlw   CMDAOFF         ; only 0x5F is global; groups 0x50-0x5E
+                bnz     parseRxE        ; are not implemented: ignore them
+                movfw   rxByte2
                 andlw   0x01
                 skpz
                 bsf     funcSemaphore,1 ; lights off global
@@ -96,7 +100,10 @@ fOn             ;{
                 bsf     funcUber,4      ; use the output
                 goto    fOn2
 
-fOn1            movfw   rxByte2
+fOn1            movfw   rxByte1
+                xorlw   CMDAON          ; only 0x7F is global; groups 0x70-0x7E
+                bnz     parseRxE        ; are not implemented: ignore them
+                movfw   rxByte2
                 andlw   0x01
                 skpz
                 bsf     funcSemaphore,0 ; lights on global
@@ -132,47 +139,42 @@ fRdTime         ;{
                 pcall   putTx
                 movfw   deviceID        ; send Device ID
                 pcall   putTx
-                movfw   time            ; send time
+                banksel cfgBuf          ; copy time consistently (the interrupt
+                disableirq              ; increments it), then send the copy
+                movfw   time
+                movwf   cfgBuf
+                movfw   time+1
+                movwf   cfgBuf+1
+                movfw   time+2
+                movwf   cfgBuf+2
+                movfw   time+3
+                movwf   cfgBuf+3
+                movfw   time+4
+                movwf   cfgBuf+4
+                enableirq
+                movfw   cfgBuf
                 pcall   putTx
-                movfw   time+1          ; send time
+                banksel cfgBuf
+                movfw   cfgBuf+1
                 pcall   putTx
-                movfw   time+2          ; send time
+                banksel cfgBuf
+                movfw   cfgBuf+2
                 pcall   putTx
-                movfw   time+3          ; send time
+                banksel cfgBuf
+                movfw   cfgBuf+3
                 pcall   putTx
-                movfw   time+4          ; send time
+                banksel cfgBuf
+                movfw   cfgBuf+4
                 pcall   putTx
 
                 goto    parseRxE
                 ;}
 
 fWrTime         ;{
-                movfw   rxByte2
-                xorlw   0xff            ; global write time
-                bz      fWrTime1
-
-                movfw   rxByte2
-                xorwf   deviceID,w      ; only this device
-                bnz     fWrTime6        ; not us: skip the 5 time bytes
-
-fWrTime1        pcall   getRx           ; receive time
-                bz      fWrTime1
-                movwf   time
-fWrTime2        pcall   getRx           ; receive time
-                bz      fWrTime2
-                movwf   time+1
-fWrTime3        pcall   getRx           ; receive time
-                bz      fWrTime3
-                movwf   time+2
-fWrTime4        pcall   getRx           ; receive time
-                bz      fWrTime4
-                movwf   time+3
-fWrTime5        pcall   getRx           ; receive time
-                bz      fWrTime5
-                movwf   time+4
-                goto    parseRxE
-
-fWrTime6        movlw   0x05
+; CMDTSET is ignored: `time` is a free-running ms counter that holds the
+; absolute deadlines of all running functions. Moving it would stretch or
+; cut short running motor times. The 5 time bytes are skipped.
+                movlw   0x05
                 movwf   skipRxCnt       ; 5 bytes to skip
                 goto    parseRxE
                 ;}
@@ -358,19 +360,18 @@ fWrOutputs      ;{
                 xorwf   deviceID,w      ; only this device
                 bnz     fWrOutputs3     ; not us
 
-fWrOutputs1     pcall   getRx
-                bz      fWrOutputs1
-                movwf   outputLo
-fWrOutputs2     pcall   getRx
-                bz      fWrOutputs2
+fWrOutputs1     pcall   getRxTO
+                bc      parseRxE        ; timeout: leave outputs unchanged
+                movwf   temp2
+                pcall   getRxTO
+                bc      parseRxE
                 movwf   outputHi
+                movfw   temp2
+                movwf   outputLo
                 goto    parseRxE
 
-fWrOutputs3     pcall   getRx
-                bz      fWrOutputs3
-fWrOutputs4     pcall   getRx
-                bz      fWrOutputs4
-
+fWrOutputs3     movlw   0x02
+                movwf   skipRxCnt       ; not us: skip the 2 output bytes
                 goto    parseRxE
                 ;}
 
