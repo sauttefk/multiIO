@@ -330,8 +330,12 @@ def run(bus, c, quick=False):
             rx += bus.s.read(4096)
         wr.join()
         t_end = time.time()
-        c("Bus belegt: kein Modul sendet dazwischen (Echo unveraendert)", rx == jam,
-          "%d von %d Byte, %d abweichend" % (len(rx), len(jam), sum(x != 0xFF for x in rx)))
+        bad = [i for i, x in enumerate(rx) if x != 0xFF]
+        info = "%d von %d Byte, %d abweichend" % (len(rx), len(jam), len(bad))
+        if bad:                             # Diagnose: wo und was kam dazwischen
+            i = bad[0]
+            info += "; ab Byte %d (%.2f s): %s" % (i, i * 10 / 38400, rx[max(0, i - 2):i + 10].hex(" "))
+        c("Bus belegt: kein Modul sendet dazwischen (Echo unveraendert)", rx == jam, info)
         after = listen(bus, 0.5, keep_status=True)
         strip_status(after, bus.status)
         late = sorted(set(s[1] for s in bus.status))
