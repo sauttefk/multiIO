@@ -114,6 +114,24 @@ iSkipRx         ;{
 
 
 iDisplay        ;{
+; LED matrix and heartbeat LED (schematic pcb/multiout4.pdf, sheet 2), called
+; every 2 ms:
+;   IC6 74HC4017 row counter: clock RC4 (net DC), reset RB6 (rev >= 4, net
+;   ICSPCLK) or RA7 (rev 3). Columns COL0..COL9 from RG4/RG5 (col 0-1),
+;   RB0..RB5 (col 2-7) and RA4/RA5 (col 8-9).
+;     Q0      not connected (state after reset)
+;     Q1..Q7  matrix rows 1..7 via IC5 ULN2003, two TA07 (10 x 7 LEDs)
+;     Q8      LED1 (heartbeat) via R27 150R, not part of the matrix
+;     Q9      not connected
+;   iDisplayCount runs 8..1, one step per call: the columns are set, then the
+;   counter is clocked, so count 8..2 shows displayram+13/+12 .. +1/+0 on
+;   rows Q1..Q7. At count 1 the counter reaches Q8: the column bytes read
+;   then (displayram-1/-2, i.e. iDisplayCount and crc) do not matter, no
+;   matrix row is active and LED1 does not use the columns. A second clock
+;   pulse moves on to Q9 at once, so LED1 stays dark, except while
+;   (time >> 2) & 0xfc is 0x00 or 0x50 (time mod 1024 ms in 0..15 or
+;   320..335): then Q8 stays for one tick (2 ms) and LED1 flashes twice per
+;   second (heartbeat). At count 0 the counter is reset to Q0.
  if revision >= 3
                 banksel PORTC
                 decf    iDisplayCount,f
