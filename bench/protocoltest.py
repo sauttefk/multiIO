@@ -11,7 +11,7 @@ import argparse
 import sys
 import time
 
-from modetest import Bus, check_host_temp, strip_status, strip_stream
+from modetest import Bus, check_host_temp, strip_status, strip_stream, fr, crc8
 import threading
 import config
 
@@ -45,9 +45,10 @@ def listen(bus, seconds, keep_status=False):
     return out + strip_status(pend, bus.status)
 
 
-def raw(bus, data, seconds=0.3, tries=3):
-    """Bytes senden, Echo abziehen, alles Weitere zurueckgeben (ohne Statusframes)."""
-    data = bytes(data)
+def raw(bus, data, seconds=0.3, tries=3, crc=True):
+    """Frame senden (CRC angehaengt, ausser crc=False: Bytes wie gegeben), Echo abziehen,
+    alles Weitere zurueckgeben (ohne Statusframes)."""
+    data = fr(data) if crc else bytes(data)
     for i in range(tries):
         bus.quiet()
         bus.s.write(data)
@@ -77,7 +78,7 @@ def trace(bus, dev, seconds, step=0.02):
 
 
 def alive(bus, dev):
-    return raw(bus, [0x00, 0x04, dev], 0.1) == bytes([0x00, 0x03, dev])
+    return raw(bus, [0x00, 0x04, dev], 0.1) == fr([0x00, 0x03, dev])
 
 
 def run(bus, c, quick=False):
@@ -87,13 +88,13 @@ def run(bus, c, quick=False):
     # 1. Zeit setzen fuer B: die 5 Zeitbytes duerfen A nicht als Kommando erreichen.
     #    Die Bytes 00 94 4f bedeuten fuer A "Ausgang 4 setzen".
     r0 = raw(bus, [0x00, 0x0A, B], 0.15)
-    t_before = int.from_bytes(r0[3:8], "little") if len(r0) == 8 else None
+    t_before = int.from_bytes(r0[3:8], "little") if len(r0) == 9 else None
     raw(bus, [0x00, 0x09, B, 0x00, 0x94, A, 0x00, 0x00])
     a = bus.outputs(A)
     c("Zeit setzen fuer 0x4e laesst 0x4f unberuehrt", a == 0, "A=%s" % h(a))
     r = raw(bus, [0x00, 0x0A, B], 0.15)
-    tb = int.from_bytes(r[3:8], "little") if len(r) == 8 else None
-    ok = (r[:3] == bytes([0x00, 0x0B, B]) and tb is not None and t_before is not None
+    tb = int.from_bytes(r[3:8], "little") if len(r) == 9 else None
+    ok = (r[:3] == bytes([0x00, 0x0B, B]) and r == fr(r[:8]) and tb is not None and t_before is not None
           and 0 <= tb - t_before < 2000)    # lief normal weiter, kein Sprung
     c("Zeit setzen wird ignoriert (laufende Zeiten bleiben gueltig)", ok, r.hex(" "))
     raw(bus, [0x00, 0x84, A], 0.05)     # aufraeumen, falls Ausgang 4 doch gesetzt wurde
@@ -103,23 +104,23 @@ def run(bus, c, quick=False):
     hits = 0
     for _ in range(5):
         raw(bus, [0x00, 0x04, 0x01], 0.1)  # Poll an nicht vorhandenes Geraet: rxByte1 = 04 bleibt stehen
-        hits += raw(bus, [0xAA, A], 0.1) != b""
+        hits += raw(bus, [0xAA, A], 0.1, crc=False) != b""
     c("Fremdbyte + ID loest keinen Poll aus (5 Versuche)", hits == 0, "%d Antworten" % hits)
 
     # 3. Doppeltes Startbyte: 00 00 04 4f muss als Poll erkannt werden.
     r = raw(bus, [0x00, 0x00, 0x04, A], 0.1)
-    c("doppeltes Startbyte wird toleriert", r == bytes([0x00, 0x03, A]), r.hex(" "))
+    c("doppeltes Startbyte wird toleriert", r == fr([0x00, 0x03, A]), r.hex(" "))
 
     # 4. Ein einzelner Antwortkopf ohne Nutzdaten (00 0D xx) darf die Module nur kurz
     #    (Timeout 50 ms) taub machen, nicht bis 18 weitere Bytes kommen.
-    raw(bus, [0x00, 0x0D, 0x01], 0.1)
+    raw(bus, [0x00, 0x0D, 0x01], 0.1, crc=False)
     c("Antwortkopf ohne Nutzdaten: Module hoeren nach 100 ms wieder", alive(bus, A) and alive(bus, B))
     #    Ebenso ein abgebrochener Kopf (00 04 ohne ID).
-    raw(bus, [0x00, 0x04], 0.1)
+    raw(bus, [0x00, 0x04], 0.1, crc=False)
     c("abgebrochener Kopf wird verworfen", alive(bus, A))
 
     #    Abgeschnittenes "Ausgaenge schreiben" (00 05 ID lo, hi fehlt) blockiert nichts.
-    raw(bus, [0x00, 0x05, B, 0xFF], 0.15)
+    raw(bus, [0x00, 0x05, B, 0xFF], 0.15, crc=False)
     b = bus.outputs(B)
     c("abgeschnittenes 00 05: 0x4e antwortet, Ausgaenge unveraendert", b == 0, "B=%s" % b)
     #    Gruppenbefehle (0x50-0x5E/0x70-0x7E) sind nicht implementiert und duerfen
@@ -153,16 +154,16 @@ def run(bus, c, quick=False):
     blk = 15
     old = img_b[blk * 16:blk * 16 + 16]
     probe = bytes([0x5A] * 16)
-    r = raw(bus, [0x00, 0x0E, B, blk] + list(probe) + [config.crc8(bytes([B, blk]) + probe)], 0.4)
+    r = raw(bus, [0x00, 0x0E, B, blk] + list(probe), 0.4)
     c("aktive Tabelle: Schreiben von Block 15 abgelehnt", len(r) == 21 and r[4:20] == old, r.hex(" "))
     act = bytearray(img_b[:16]); act[4] ^= 0xFF
-    r = raw(bus, [0x00, 0x0E, B, 0] + list(act) + [config.crc8(bytes([B, 0]) + act)], 0.4)
+    r = raw(bus, [0x00, 0x0E, B, 0] + list(act), 0.4)
     c("aktive Tabelle: Block 0 mit Byte 3 != 0 abgelehnt", len(r) == 21 and r[4:20] == img_b[:16], r.hex(" "))
     off = bytearray(img_b[:16]); off[3] = 0
     config.write_block(bus, B, 0, off)
     c("Block 0 mit Byte 3 = 0 schaltet die Tabelle ab", config.read_block(bus, B, 0)[3] == 0)
     evil = bytes([0x00, 0x04, A, 0x00, 0x13, A, 0x00, 0x94, A, 0x00, 0x23, A, 0x00, 0x04, A, 0x55])
-    r = raw(bus, [0x00, 0x0E, B, blk] + list(evil) + [config.crc8(bytes([B, blk]) + evil)], 0.4)
+    r = raw(bus, [0x00, 0x0E, B, blk] + list(evil), 0.4)
     c("Schreibblock: Antwort ist der gespeicherte Block", len(r) == 21 and r[4:20] == evil, r.hex(" "))
     a = bus.outputs(A)
     c("Nutzdaten mit Kommandofolgen loesen bei 0x4f nichts aus", a == 0, "A=%s" % a)
@@ -171,11 +172,12 @@ def run(bus, c, quick=False):
 
     # 7. Falsche CRC: nichts schreiben, Antwort zeigt den alten Inhalt.
     other = bytes(range(16))
-    r = raw(bus, [0x00, 0x0E, B, blk] + list(other) + [config.crc8(bytes([B, blk]) + other) ^ 0xFF], 0.4)
+    r = raw(bus, list(fr([0x00, 0x0E, B, blk] + list(other))[:-1]) + [crc8(bytes([0x0E, B, blk]) + other) ^ 0xFF],
+            0.4, crc=False)
     c("falsche CRC: Block bleibt unveraendert", len(r) == 21 and r[4:20] == evil, r.hex(" "))
 
     # 8. Abgebrochener Schreibframe: nichts schreiben, danach wieder ansprechbar.
-    raw(bus, [0x00, 0x0E, B, blk] + list(other[:7]), 0.15)
+    raw(bus, [0x00, 0x0E, B, blk] + list(other[:7]), 0.15, crc=False)
     c("abgebrochener Schreibframe: beide antworten", alive(bus, A) and alive(bus, B))
     c("abgebrochener Schreibframe: Block unveraendert", config.read_block(bus, B, blk) == evil)
 
@@ -292,7 +294,7 @@ def run(bus, c, quick=False):
         raw(bus, [0x00, 0x01, 0xFF], 0.1)
         raw(bus, [0x00, 0x02, A], 0.8)    # gespeicherte Ausgaenge wieder 0
 
-    # 14. Statusframes 00 30 ID inLo inHi outLo outHi: bei Aenderung sofort, sonst alle 10 s.
+    # 14. Statusframes 00 30 ID inLo inHi outLo outHi crc: bei Aenderung sofort, sonst alle 10 s.
     bus.status.clear()
     raw(bus, [0x00, 0x11, A], 0.3)          # Eingang 1: Zeit-Lichter 0x000A an
     st = [s for s in bus.status if s[1] == A]
@@ -381,6 +383,35 @@ def run(bus, c, quick=False):
     door_reset()
     raw(bus, [0x00, 0x01, 0xFF], 0.1)
     raw(bus, [0x00, 0x02, A], 0.8)        # gespeicherte Ausgaenge wieder 0
+
+    # 16. CRC: ein Frame mit falscher oder fehlender CRC bewirkt nichts; der naechste
+    #     gueltige Frame wird trotzdem angenommen.
+    def bad(data):
+        f = fr(data)
+        return list(f[:-1]) + [f[-1] ^ 0x5A]
+    raw(bus, bad([0x00, 0x7F, 0x02]), 0.5, crc=False)
+    c("CRC falsch: global ab bewirkt nichts", blind() == 0, h(blind()))
+    raw(bus, [0x00, 0x7F, 0x02, 0x00, 0x7F, 0x02], 0.5, crc=False)   # wie cron heute
+    c("altes Format 00 7F 02 00 7F 02 bewirkt nichts", blind() == 0, h(blind()))
+    raw(bus, bad([0x00, 0x18, A]), 0.5, crc=False)                     # Taster ab, CRC falsch
+    a = blind()
+    raw(bus, [0x00, 0x28, A], 0.1)
+    c("CRC falsch: Flanke bewirkt nichts", a == 0, h(a))
+    raw(bus, bad([0x00, 0x05, A, 0xFF, 0x00]), 0.3, crc=False)
+    a = bus.outputs(A)
+    c("CRC falsch: Ausgaenge schreiben bewirkt nichts", a == 0, "A=%s" % h(a))
+    raw(bus, bad([0x00, 0x30, D, 0x00, 0x00, 0x00, 0x00]), 0.1, crc=False)   # "Tuer auf", CRC falsch
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    a = blind()
+    c("CRC falsch: Statusframe aendert Tuerzustand nicht (ab faehrt)", a == MOT, h(a))
+    door_reset()
+    r = raw(bus, bad([0x00, 0x04, A]) + list(fr([0x00, 0x04, A])), 0.15, crc=False)
+    c("gueltiger Frame direkt nach falschem wird angenommen", r == fr([0x00, 0x03, A]), r.hex(" "))
+    r = raw(bus, [0x00, 0x04, A], 0.15, crc=False)
+    c("Frame ohne CRC (Timeout): keine Antwort", r == b"", r.hex(" "))
+    c("danach antworten beide", alive(bus, A) and alive(bus, B))
+    raw(bus, [0x00, 0x01, 0xFF], 0.1)
+    raw(bus, [0x00, 0x02, A], 0.8)
 
     # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
     raw(bus, [0x00, 0x02, B], 0.5)

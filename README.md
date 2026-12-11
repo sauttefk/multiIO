@@ -101,18 +101,33 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 
 ### Nachrichtenformat
 ```
-[STARTBYTE] [COMMAND] [DEVICE_ID] [DATA...]
+[STARTBYTE] [COMMAND] [DEVICE_ID] [DATA...] [CRC]
 ```
 
 - **STARTBYTE (0x00)**: Markiert Nachrichtenbeginn
 - **COMMAND**: 8-Bit Kommandocode
 - **DEVICE_ID**: Zielgerät (0x01-0xFE, 0xFF = alle bei globalen Kommandos)
 - **DATA**: nur bei einigen Kommandos, Länge durch das Kommando festgelegt
-  (z. B. 2 Byte bei `0x05`/`0x08`, 5 Byte bei `0x09`/`0x0B`, 18 Byte bei `0x0D`/`0x0E`)
-- Nur die Konfigurationsblöcke (`0x0D`/`0x0E`) tragen eine Prüfsumme (CRC8).
-  Sonst gibt es keine Prüfsumme, keine Wiederholung und keine Kollisionserkennung.
+  (z. B. 2 Byte bei `0x05`/`0x08`, 4 Byte bei `0x30`, 5 Byte bei `0x09`/`0x0B`,
+  1 Byte bei `0x0C`, 17 Byte bei `0x0D`/`0x0E`)
+- **CRC**: jedes Frame endet mit einem Byte CRC8 Dallas/Maxim (Polynom 0x31,
+  reflektiert, Startwert 0) über alle Bytes ab COMMAND (das Startbyte nicht).
+  Über den ganzen Frame samt CRC gerechnet ergibt sie 0. Ein Frame mit falscher oder
+  fehlender CRC wird verworfen, ohne Antwort. Die Formate unten sind ohne das CRC-Byte
+  geschrieben; `00 7F 02` geht also als `00 7F 02 12` auf den Bus.
+- **Nicht abwärtskompatibel:** Firmware mit CRC und ältere Firmware dürfen nicht am
+  selben Bus hängen; ebenso müssen Zentrale (`homecontrol.pl`) und Logger
+  (`tools/hcLogger`, `-DPROTO_CRC`) gleichzeitig umgestellt werden. Ein Frame im alten
+  Format bleibt wirkungslos (seine CRC fehlt); bei 8 Bit CRC gilt das für 255 von 256.
 - Ein angefangener Frame oder übersprungene Nutzdaten verfallen nach 50 ms Funkstille.
   Jedes Modul darf jederzeit senden (Flanken-Nachrichten), es gibt keinen Master.
+
+CRC in Perl, z. B. für ein Skript der Zentrale:
+```perl
+sub crc8 { my $c = 0; for my $b (@_) { $c ^= $b;
+  for (1..8) { $c = ($c & 1) ? (($c >> 1) ^ 0x8C) : ($c >> 1) } } return $c }
+my @f = (0x7F, 0x02); print pack("C*", 0x00, @f, crc8(@f));   # 00 7F 02 12
+```
 
 ### Kommando-Kategorien
 
@@ -185,9 +200,9 @@ nicht gegenseitig stören:
 - Antworten auf Anfragen werden sofort gesendet; die anfragende Stelle wartet auf sie.
 - Ein Master (Zentrale, Logger) sollte ebenfalls erst bei freiem Bus senden und
   Statusframes in seinem Empfang erwarten.
-- Grenze: Die Nutzdaten des Statusframes haben noch keine Prüfsumme. Ein Teilnehmender,
-  der mitten in einem Frame zu hören beginnt, kann ein Nutzdatenbyte `00` als Startbyte
-  missdeuten. Abhilfe bringt die geplante CRC in jedem Frame.
+- Ein Teilnehmender, der mitten in einem Frame zu hören beginnt, kann ein
+  Nutzdatenbyte `00` als Startbyte missdeuten; der so gelesene Frame scheitert dann
+  an der CRC (mit Wahrscheinlichkeit 255/256).
 
 #### Hausautomatisierung
 - **CMDSOFF (0x4Y)**: Komfort-Aus
@@ -216,6 +231,8 @@ nicht gegenseitig stören:
   - Antwort: `00 0B ID t0 t1 t2 t3 t4` (Millisekunden seit dem Einschalten)
 - **CMDCGET (0x0C)**: einen 16-Byte-Block des EEPROMs lesen
   - Format: `00 0C ID blk` (blk = 0–15, EEPROM-Adresse blk·16)
+  - Bei `0x0D`/`0x0E` ist das letzte Byte `crc` die Frame-CRC (über `0x0D`/`0x0E`,
+    ID, blk, d0..d15); ein eigenes Prüfbyte für den Block gibt es nicht.
   - Antwort: `00 0D ID blk d0..d15 crc`
 - **CMDCSET (0x0E)**: einen 16-Byte-Block schreiben
   - Format: `00 0E ID blk d0..d15 crc`
@@ -232,7 +249,6 @@ nicht gegenseitig stören:
   Ausgänge wiederhergestellt, Motor- und Richtungsausgänge aber nie. Eingeschaltete
   Lichter mit Maximalzeit (Timer, Toggle mit Zeit, Toggle dual mit Zeit) bekommen ihre
   volle Zeit neu, ebenso nach dem Schreiben eines Tabellenblocks.
-- crc = CRC8 Dallas/Maxim (Polynom 0x31, reflektiert) über ID, blk und d0..d15.
 - Werkzeug: `bench/config.py read|write|diff ID [abbild]`. Es schreibt so, dass ein
   Abbruch die Tabelle leer (Modul inaktiv) statt gemischt zurücklässt.
 - Voraussetzung: alle Module am Bus haben diese Firmware. Ältere Firmware

@@ -43,8 +43,26 @@ def check_host_temp(limit=TEMP_ABORT_C):
     return t
 
 
-STATUS_IDS = (DEV_A, DEV_B)   # Module, deren Statusframes (00 30 ID in in out out) gefiltert werden
-STATUS_LEN = 7
+STATUS_IDS = (DEV_A, DEV_B)   # Module, deren Statusframes (00 30 ID in in out out crc) gefiltert werden
+STATUS_LEN = 8
+
+
+def crc8(data, c=0):
+    """CRC8 Dallas/Maxim (Polynom 0x31, reflektiert), Startwert 0."""
+    for b in data:
+        c ^= b
+        for _ in range(8):
+            c = (c >> 1) ^ 0x8C if c & 1 else c >> 1
+    return c
+
+
+def fr(data):
+    """Frame mit CRC: 00 CMD ... crc, crc ueber alle Bytes ab CMD (fuehrende 00 nicht)."""
+    data = bytes(data)
+    i = 0
+    while i < len(data) and data[i] == 0:
+        i += 1
+    return data + bytes([crc8(data[i:])])
 
 
 def strip_status(rx, sink=None):
@@ -111,10 +129,11 @@ class Bus:
         self.s.timeout = 0.01
         strip_status(rx, self.status)
 
-    def xfer(self, frame, answer=0, timeout=0.15, tries=3):
-        """Frame senden, eigenes Echo pruefen, bis zu `answer` Antwortbytes lesen.
+    def xfer(self, frame, answer=0, timeout=0.15, tries=3, crc=True):
+        """Frame senden (mit angehaengter CRC, ausser crc=False), eigenes Echo pruefen,
+        bis zu `answer` Antwortbytes lesen (Antwort-CRC eingeschlossen).
         Statusframes werden herausgefiltert; bei gestoertem Echo (Kollision) neu senden."""
-        frame = bytes(frame)
+        frame = fr(frame) if crc else bytes(frame)
         for i in range(tries):
             self.quiet()
             self.s.write(frame)
@@ -134,8 +153,8 @@ class Bus:
             time.sleep(0.01 + 0.01 * i)
 
     def outputs(self, dev):
-        r = self.xfer([0x00, 0x07, dev], answer=5)
-        if len(r) == 5 and r[:3] == bytes([0x00, 0x08, dev]):
+        r = self.xfer([0x00, 0x07, dev], answer=6)
+        if len(r) == 6 and r == fr(r[:5]) and r[:3] == bytes([0x00, 0x08, dev]):
             return r[3] | (r[4] << 8)
         return None
 

@@ -1,5 +1,6 @@
-; CRC-8 (Dallas/Maxim, polynomial 0x31 reflected), currently unused
-; in: W = next byte, crc = running value; out: crc
+; CRC-8 (Dallas/Maxim, polynomial 0x31 reflected) of received frames
+; in: W = next byte, crc = running value (bank 0 selected); out: crc.
+; Over a frame including its crc byte the result is 0.
 CRC8            ;{
                 xorwf   crc,f
                 clrw

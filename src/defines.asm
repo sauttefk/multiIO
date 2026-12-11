@@ -78,7 +78,7 @@ DEFINES         ;{
 #define CMDCGACK    0x0D ;| 0x0D  | ID    | blk   | 16+1  |  ok  | answer: 16 eeprom bytes and crc
 #define CMDCSET     0x0E ;| 0x0E  | ID    | blk   | 16+1  |  ok  | write eeprom block blk, 16 bytes and crc,
                          ;|       |       |       |       |      | answered with CMDCGACK of the stored block
-                         ; crc = CRC8 (Dallas/Maxim) over ID, blk and the 16 data bytes.
+                         ; crc = the frame crc (CRC8 Dallas/Maxim over CMD, ID, blk and the 16 data bytes).
                          ; eeprom bytes 0..2 (device ID, saved outputs) are never written.
 #define CFGBLKSKIP  .18  ; bytes after ID in CMDCGACK/CMDCSET: blk, 16 data, crc
 #define RXTIMEOUT   .25  ; silent gap (2 ms ticks) after which an incomplete frame is dropped
@@ -98,7 +98,6 @@ DEFINES         ;{
                          ;|       |       |       |       |      | inputs, outputs; sent every
                          ;|       |       |       |       |      | STATPERIOD and at once on a change
 #define STATPERIOD  .39  ; status period in 256 ms units (10 s)
-#define STATSKIP    0x04 ; payload bytes after ID
 
 #define CMDSOFF     0x40 ;| 0x4Y  | ID    |       |       |  ok  | blinds up/windows close/lights off output Y on device ID
 #define CMDGOFF     0x50 ;| 0x5G  | GG    |       |       | XXXX | blinds up/windows close/lights off group GGG

@@ -1,5 +1,39 @@
-putTx           ;{
-                movwf   temp1           ; temporarily save the char to be sent
+putStart        ;{
+; A frame is putStart, putTx for each byte from CMD on, putEnd. The frame crc
+; (CRC8 Dallas/Maxim over CMD..last byte) is kept in txCrc and sent by putEnd.
+                banksel txCrc
+                clrf    txCrc
+                movlw   STARTBYTE
+                goto    putRaw
+
+putEnd          banksel txCrc
+                movfw   txCrc
+                goto    putRaw
+
+putTx           movwf   temp1
+                banksel txCrc
+                xorwf   txCrc,f
+                clrw
+                btfsc   txCrc,0
+                xorlw   0x5e
+                btfsc   txCrc,1
+                xorlw   0xbc
+                btfsc   txCrc,2
+                xorlw   0x61
+                btfsc   txCrc,3
+                xorlw   0xc2
+                btfsc   txCrc,4
+                xorlw   0x9d
+                btfsc   txCrc,5
+                xorlw   0x23
+                btfsc   txCrc,6
+                xorlw   0x46
+                btfsc   txCrc,7
+                xorlw   0x8c
+                movwf   txCrc
+                movfw   temp1
+
+putRaw          movwf   temp1           ; temporarily save the char to be sent
                 banksel txNum
 putTx1          movfw   txNum
                 xorlw   BUFSIZE         ; check if there is free space in the ringbuffer

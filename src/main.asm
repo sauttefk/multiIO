@@ -145,6 +145,7 @@ parseRx0a       movfw   rxCount
 
                 xorlw   STARTBYTE       ; check if byte0 == 0
                 bnz     parseRx0        ; no start byte: discard it and stay idle
+                clrf    crc             ; frame crc runs from CMD on
                 incf    rxCount,f
                 movfw   rxCount
 
@@ -157,6 +158,7 @@ parseRx1        xorlw   0x01
                 movwf   rxByte1         ; store byte1
                 tstf    rxByte1
                 bz      parseRx0        ; another start byte: wait for byte1 again
+                pcall   CRC8
                 incf    rxCount,f
                 movfw   rxCount
 
@@ -164,6 +166,7 @@ parseRx2        pcall   getRx
                 bz      parseRxW
 
                 movwf   rxByte2         ; store byte2
+                pcall   CRC8
 
                 movfw   rxByte1
                 andlw   0xf0
@@ -172,7 +175,9 @@ parseRx2        pcall   getRx
                 xorlw   CMDPEDGE|CMDNEDGE   ; check for negative edge on input (0x2Y)
                 bnz     parseRx4        ; no negative edge detected
 
-parseRx3        pcall   txConfirm       ; edge detected
+parseRx3        pcall   rxCheck         ; edge detected: only with a good crc
+                bc      parseRxE
+                pcall   txConfirm
                 movfw   rxByte1
                 movwf   rxInput
                 movfw   rxByte2
@@ -186,34 +191,17 @@ parseRx3        pcall   txConfirm       ; edge detected
 parseRx4        movfw   rxByte1
                 xorlw   CMDSTATUS       ; status frame: ours confirms a send,
                 bnz     parseRx4a       ; the inputs feed door locks
-                pcall   txConfirm
                 goto    fStatus
 
-parseRx4a       movfw   rxByte1
-                xorlw   CMDOFF          ; check for power off command
-                bz      fPowerOff
-
-                movfw   rxByte1
-                xorlw   CMDRESET        ; check for reset command
-                bz      fReset
-
-                movfw   rxByte1
-                xorlw   CMDID           ; check for poll command
-                bz      fPoll
-
-                movfw   rxByte1
-                xorlw   CMDTSET         ; check for write time
+parseRx4a       movfw   rxByte1         ; frames with payload first: their
+                xorlw   CMDTSET         ; handlers check the crc at the end
                 bz      fWrTime
-
-                movfw   rxByte1
-                xorlw   CMDTGET         ; check for read time command
-                bz      fRdTime
 
                 movfw   rxByte1
                 xorlw   CMDTGACK        ; check for read time answer
                 bnz     parseRx5
-                movlw   0x05
-                movwf   skipRxCnt       ; 5 bytes to skip
+                movlw   0x06
+                movwf   skipRxCnt       ; 5 bytes and crc to skip
                 goto    parseRxE
 
 parseRx5        movfw   rxByte1
@@ -236,6 +224,32 @@ parseRx5a       movfw   rxByte1
                 bz      fWrOutputs
 
                 movfw   rxByte1
+                xorlw   CMDIOANS        ; check for read inputs/outputs answer
+                bnz     parseRx6
+                movlw   0x03
+                movwf   skipRxCnt       ; 2 bytes and crc to skip
+                goto    parseRxE
+
+parseRx6        pcall   rxCheck         ; frames without payload: crc first;
+                bc      parseRxE        ; a broken or corrupted one is ignored
+
+                movfw   rxByte1
+                xorlw   CMDOFF          ; check for power off command
+                bz      fPowerOff
+
+                movfw   rxByte1
+                xorlw   CMDRESET        ; check for reset command
+                bz      fReset
+
+                movfw   rxByte1
+                xorlw   CMDID           ; check for poll command
+                bz      fPoll
+
+                movfw   rxByte1
+                xorlw   CMDTGET         ; check for read time command
+                bz      fRdTime
+
+                movfw   rxByte1
                 xorlw   CMDIRD          ; check for read inputs command
                 bz      fRdInputs
 
@@ -244,13 +258,6 @@ parseRx5a       movfw   rxByte1
                 bz      fRdOutputs
 
                 movfw   rxByte1
-                xorlw   CMDIOANS        ; check for read inputs/outputs answer
-                bnz     parseRx6
-                movlw   0x02
-                movwf   skipRxCnt       ; 2 bytes to skip
-                goto    parseRxE
-
-parseRx6        movfw   rxByte1
                 andlw   0xf0
                 xorlw   CMDI            ; read input Y on device ID
                 bz      fRdInput
@@ -399,8 +406,7 @@ txSend          btfss   PORTC,7         ; RX line low: a byte is starting right 
                 goto    mainLoop2
                 clrf    rxIdle          ; echo timeout counts from here
                 bsf     txFrame,7
-                movlw   STARTBYTE
-                pcall   putTx
+                pcall   putStart
                 banksel txFrame
                 movfw   txFrame
                 andlw   0x7f
@@ -411,7 +417,7 @@ txSend          btfss   PORTC,7         ; RX line low: a byte is starting right 
                 banksel txFrame
                 movfw   txFrame
                 xorlw   0x80|CMDSTATUS
-                bnz     mainLoop2
+                bnz     txSendE
                 banksel iInputLo        ; status payload: what is sent is remembered
                 movfw   iInputLo
                 banksel statInLo
@@ -432,6 +438,7 @@ txSend          btfss   PORTC,7         ; RX line low: a byte is starting right 
                 banksel statOutHi
                 movwf   statOutHi
                 pcall   putTx
+txSendE         pcall   putEnd          ; frame crc
                 goto    mainLoop2
 
 txEcho          tstf    txNum           ; still sending
@@ -522,6 +529,7 @@ endless         goto    parseRx         ;}
 
 #include        "uberFunctions.asm"
 #include        "serial.asm"
+#include        "crc.asm"
  if $ > 0x1000
     error "code of page 1 exceeds 0x0FFF"
  endif
@@ -533,7 +541,6 @@ endless         goto    parseRx         ;}
 #include        "functions.asm"
 #include        "utils.asm"
 #include        "eeprom.asm"
-#include        "crc.asm"
  if $ > 0x1800
     error "code of page 2 exceeds 0x17FF"
  endif
