@@ -113,7 +113,8 @@ Die multiIO-Platine basiert auf dem **PIC16F946** Mikrocontroller und bietet ein
 - **CRC**: jedes Frame endet mit einem Byte CRC8 Dallas/Maxim (Polynom 0x31,
   reflektiert, Startwert 0) über alle Bytes ab COMMAND (das Startbyte nicht).
   Über den ganzen Frame samt CRC gerechnet ergibt sie 0. Ein Frame mit falscher oder
-  fehlender CRC wird verworfen, ohne Antwort. Die Formate unten sind ohne das CRC-Byte
+  fehlender CRC wird verworfen, ohne Antwort. Ausnahme: `0x0E` mit falscher CRC an das
+  eigene Modul schreibt nichts, wird aber mit dem unveränderten Block beantwortet. Die Formate unten sind ohne das CRC-Byte
   geschrieben; `00 7F 02` geht also als `00 7F 02 12` auf den Bus.
 - **Nicht abwärtskompatibel:** Firmware mit CRC und ältere Firmware dürfen nicht am
   selben Bus hängen; ebenso müssen Zentrale (`homecontrol.pl`) und Logger

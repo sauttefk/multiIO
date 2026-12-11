@@ -410,6 +410,20 @@ def run(bus, c, quick=False):
     r = raw(bus, [0x00, 0x04, A], 0.15, crc=False)
     c("Frame ohne CRC (Timeout): keine Antwort", r == b"", r.hex(" "))
     c("danach antworten beide", alive(bus, A) and alive(bus, B))
+    #     Gegenprobe mit gueltiger CRC: Ausgaenge schreiben wirkt, Leseantworten tragen CRC.
+    raw(bus, [0x00, 0x05, A, 0x20, 0x00], 0.1)
+    a = bus.outputs(A)
+    c("CRC richtig: Ausgaenge schreiben wirkt (0020)", a == 0x0020, "A=%s" % h(a))
+    ok = True
+    info = []
+    for cmd, exp in ((0x06, None), (0xA5, b"\xff\xff"), (0xA4, b"\x00\x00"), (0xB0, None)):
+        r = raw(bus, [0x00, cmd, A], 0.15)
+        good = len(r) == 6 and r == fr(r[:5]) and r[:3] == bytes([0x00, 0x08, A])
+        if exp is not None:
+            good = good and r[3:5] == exp
+        ok &= good
+        info.append(r.hex(" "))
+    c("Antworten auf 06, A5, A4, B0 mit gueltiger CRC", ok, " | ".join(info))
     raw(bus, [0x00, 0x01, 0xFF], 0.1)
     raw(bus, [0x00, 0x02, A], 0.8)
 
