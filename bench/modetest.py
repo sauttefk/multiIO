@@ -159,15 +159,19 @@ def run(t, quick):
 
     # Jalousie, Fenster: Tippen = fahren solange gedrueckt; > 2 s halten = 0,5 s Pause,
     # dann selbsthaltend fuer T3 = 66 s. Markise: jeder Druck startet bzw. stoppt (T3 = 66 s).
+    # Relais-Reihenfolge Jalousie/Markise: Start = Richtung, ~96 ms, Motor;
+    # Stopp = Motor aus, 160 ms Schutzpause, dann Richtung aus.
     print("-- Jalousie: Ausgang 8 = Motor, Ausgang 9 = Richtung; Eingang 9 = auf, Eingang 8 = ab")
-    t.press(9); t.check("Eingang 9 gedrueckt: auf", 0x0100)
+    t.press(9); tp = time.time(); t.at(tp, 0.2); t.check("Eingang 9 gedrueckt: auf", 0x0100)
     t.release(9); t.check("losgelassen: Stopp", 0x0000)
     time.sleep(0.3)
-    t.press(8); tp = time.time(); t.check("Eingang 8 gedrueckt: ab", 0x0300)
-    t.at(tp, 2.3); t.check("2,3 s gehalten: Pause", 0x0200)
-    t.at(tp, 3.0); t.check("3,0 s gehalten: selbsthaltend", 0x0300)
+    t.press(8); tp = time.time(); t.check("Eingang 8 gedrueckt: erst Richtung", 0x0200)
+    t.at(tp, 0.2); t.check("nach 0,2 s: Motor ab", 0x0300)
+    t.at(tp, 2.4); t.check("2,4 s gehalten: Pause", 0x0200)
+    t.at(tp, 3.1); t.check("3,1 s gehalten: selbsthaltend", 0x0300)
     t.release(8); t.check("losgelassen: faehrt weiter", 0x0300)
-    t.tap(8); t.check("Eingang 8 erneut: Stopp", 0x0000)
+    t.tap(8); tp = time.time(); t.check("Eingang 8 erneut: Motor aus, Richtung noch", 0x0200)
+    t.at(tp, 0.3); t.check("nach Schutzpause: Richtung aus", 0x0000)
     time.sleep(0.3)
 
     print("-- Fenster: Ausgang 10 = auf, Ausgang 11 = zu; Eingang 11 = auf, Eingang 10 = zu")
@@ -182,11 +186,13 @@ def run(t, quick):
     time.sleep(0.7)
 
     print("-- Markise: Ausgang 14 = Motor, Ausgang 15 = Richtung; Eingang 15 = zu, Eingang 14 = auf")
-    t.tap(15); t.check("Eingang 15 getippt: zu, selbsthaltend", 0x4000)
+    t.tap(15); tp = time.time(); t.at(tp, 0.2); t.check("Eingang 15 getippt: zu, selbsthaltend", 0x4000)
     t.tap(15); t.check("Eingang 15 erneut: Stopp", 0x0000)
     time.sleep(0.3)
-    t.tap(14); t.check("Eingang 14 getippt: auf", 0xC000)
-    t.tap(14); t.check("Eingang 14 erneut: Stopp", 0x0000)
+    t.tap(14); tp = time.time(); t.check("Eingang 14 getippt: erst Richtung auf", 0x8000)
+    t.at(tp, 0.2); t.check("nach 0,2 s: Motor auf", 0xC000)
+    t.tap(14); tp = time.time(); t.check("Eingang 14 erneut: Motor aus, Richtung noch", 0x8000)
+    t.at(tp, 0.3); t.check("nach Schutzpause: Richtung aus", 0x0000)
     time.sleep(0.7)
 
     if quick:
@@ -196,7 +202,7 @@ def run(t, quick):
     t.at(tp, 3.0); t.release(8); t.release(10)
     t.check("alle drei laufen", 0xCB00)
     t.at(tp, 62.0); t.check("nach 62 s: laufen noch", 0xCB00)
-    t.at(tp, 72.0); t.check("nach 72 s: alle aus", 0x0000)
+    t.at(tp, 72.0); t.check("nach 72 s: alle aus", 0x0000)   # Richtung 160 ms nach Motor aus
 
 
 def main():

@@ -178,13 +178,15 @@ def run(bus, c, quick=False):
     raw(bus, [0x00, 0x5F, 0x08], 0.3)
     a = bus.outputs(A)
     c("global Markise zu: Motor an, Richtung zu", a == 0x4000, "A=%04x" % a)
-    t_start = time.time()
     raw(bus, [0x00, 0x7F, 0x08], 0.02)
     a = bus.outputs(A)
     c("global Markise auf waehrend zu: erst Stopp", a == 0x0000, "A=%04x" % a)
-    time.sleep(0.6)
+    time.sleep(0.15)
     a = bus.outputs(A)
-    c("nach Schutzpause: Motor an, Richtung auf", a == 0xC000, "A=%04x" % a)
+    c("nach Schutzpause: erst Richtung auf", a == 0x8000, "A=%04x" % a)
+    time.sleep(0.2)
+    a = bus.outputs(A)
+    c("dann Motor an", a == 0xC000, "A=%04x" % a)
     t_start = time.time()
     raw(bus, [0x00, 0x6F, A], 0.3)        # 0x6Y: "auf" fuer Ausgang 15 (gleiche Richtung)
     a = bus.outputs(A)
@@ -194,6 +196,16 @@ def run(bus, c, quick=False):
         a = bus.outputs(A)
         c("nach T3 (66 s): Motor aus", a == 0x0000, "A=%04x" % a)
     raw(bus, [0x00, 0x01, A], 0.1)        # aufraeumen
+
+    #     Jalousie per Busbefehl (Ausgang 8 = Motor, 9 = Richtung ab): ab, dann auf.
+    raw(bus, [0x00, 0x7F, 0x02], 0.02)
+    a1 = bus.outputs(A); time.sleep(0.2); a2 = bus.outputs(A)
+    c("global Jalousie ab: erst Richtung, dann Motor", (a1, a2) == (0x0200, 0x0300), "A=%04x %04x" % (a1, a2))
+    raw(bus, [0x00, 0x5F, 0x02], 0.02)
+    a1 = bus.outputs(A); time.sleep(0.2); a2 = bus.outputs(A); time.sleep(0.2); a3 = bus.outputs(A)
+    c("global Jalousie auf waehrend ab: Motor aus, Pause, Richtung auf, Motor",
+      (a1, a2, a3) == (0x0200, 0x0000, 0x0100), "A=%04x %04x %04x" % (a1, a2, a3))
+    raw(bus, [0x00, 0x01, A], 0.1)
 
     # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
     raw(bus, [0x00, 0x02, B], 0.5)

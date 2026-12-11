@@ -510,6 +510,11 @@ fAwningB        btfsc   funcUber,7      ; test for open/close mode
                 goto    fAwningO        ; open awning
                 goto    fAwningC        ; close awning
 
+; states (functionRam byte at paramPtr2, delay in the following 5 bytes):
+;   0 idle                      5 direction set, power on after 96 ms
+;   1 running (T3)              2 power off, protection pause, then direction off
+;   3 / 4 like 2, then start closing / opening
+; Relay order: start = direction, 96 ms, power; stop = power, 160 ms, direction off.
 fAwningA        btfsc   funcSemaphore,6 ; check for awning closing
                 goto    fAwningC
 
@@ -518,45 +523,62 @@ fAwningA        btfsc   funcSemaphore,6 ; check for awning closing
 
                 movfw   paramPtr2
                 movwf   FSR
-                tstf    INDF            ; test for state 00
+                movfw   INDF
                 bz      fAwningS00
-
-                movlw   0x01
-                xorwf   INDF,w          ; test for state 01
+                xorlw   0x01
                 bz      fAwningS01
+                movfw   INDF
+                xorlw   0x05
+                bz      fAwningS05
+                movfw   INDF
+                addlw   -0x02
+                addlw   -0x03           ; C clear for states 2..4
+                bnc     fAwningS02
 
-                movlw   0x02
-                xorwf   INDF,w          ; test for state 02
-                bz      fAwningS02
-
-                movlw   0x03
-                xorwf   INDF,w          ; state 03: protection interval, then close
-                bz      fAwningS02
-                movlw   0x04
-                xorwf   INDF,w          ; state 04: protection interval, then open
-                bz      fAwningS02
-
-                goto    fAwningStop     ; nothing matched; set state 00
+                goto    fAwningStop     ; nothing matched
 
 fAwningS00      btfss   rxInput,4       ; check for pressed key (positive edge)
                 goto    dispatchCont
+                movlw   0x03            ; first input key: close
+                btfsc   funcUber,5      ; second input key matched: open
+                movlw   0x04
+                movwf   funcNumParams
+                goto    fAwningGo
 
-                movlw   0x01            ; next state S01
+fAwningGo       movfw   paramPtr2       ; set direction funcNumParams (3 close, 4 open),
+                movwf   FSR             ; power follows after 96 ms in state 5
+                movlw   0x05
                 movwf   INDF
-
                 swapf   funcOutBits,w   ; generate bitmask for close/open (upper nibble)
                 pcall   genBitmask
-                btfsc   funcUber,5      ; test if second input key (close) matched
-                goto    fAwningS00a     ; no, we are opening
-                outputOff               ; switch close/open off (close)
-                goto    fAwningS00b
-fAwningS00a     outputOn                ; switch close/open on (open)
-fAwningS00b     movfw   funcOutBits
+                btfss   funcNumParams,2
+                goto    fAwningGo1
+                outputOn                ; switch close/open on (open)
+                goto    fAwningGo2
+fAwningGo1      outputOff               ; switch close/open off (close)
+fAwningGo2      movfw   funcPrescMode   ; 6 << (0+4) ms = 96 ms
+                andlw   0x0f
+                movwf   funcPrescMode
+                movlw   0x06
+                movwf   funcDelay
+                incf    paramPtr2,w
+                pcall   genDelay
+                goto    dispatchCont
+
+fAwningS05      btfsc   rxInput,4       ; check for pressed key (positive edge)
+                goto    fAwningStop
+                incf    paramPtr2,w
+                pcall   compareTime     ; direction relay settled?
+                bc      dispatchCont    ; not yet
+                movfw   paramPtr2
+                movwf   FSR
+                movlw   0x01            ; next state S01 (running)
+                movwf   INDF
+                movfw   funcOutBits
                 pcall   genBitmask      ; generate bitmask for power (lower nibble)
                 outputOn                ; switch power on
-
-                incf    paramPtr2,w
-                pcall   genDelay        ; set up delay T3
+fAwningT3       incf    paramPtr2,w
+                pcall   genDelay        ; set up delay T3 (table values)
                 goto    dispatchCont
 
 fAwningS01      btfsc   rxInput,4       ; check for pressed key (positive edge)
@@ -575,16 +597,13 @@ fAwningStop1    movfw   paramPtr2       ; enter with the next state in funcNumPa
 
                 movfw   funcOutBits
                 pcall   genBitmask      ; generate bitmask for power (lower nibble)
-                outputOff               ; switch power off
-                swapf   funcOutBits,w   ; generate bitmask for close/open (upper nibble)
-                pcall   genBitmask
-                outputOff               ; switch close/open off (close)
-
+                outputOff               ; switch power off (direction stays until the
+                                        ; protection pause has elapsed)
                 movfw   funcPrescMode   ; set up prescaler
                 andlw   0x0f
                 iorlw   0x10
                 movwf   funcPrescMode
-                movlw   0x05            ; set up delay
+                movlw   0x05            ; set up delay: 5 << (1+4) ms = 160 ms
                 movwf   funcDelay
                 incf    paramPtr2,w
                 pcall   genDelay        ; set up delay T4
@@ -604,31 +623,36 @@ fAwningS02      btfsc   rxInput,4       ; check for pressed key (positive edge)
                 movfw   INDF
                 movwf   funcNumParams   ; 3/4: a close/open command is pending
                 xorlw   0x03
-                bz      fAwningGo
+                bz      fAwningGo       ; (sets the direction itself)
                 movfw   funcNumParams
                 xorlw   0x04
                 bz      fAwningGo
                 clrf    INDF            ; next state is S00 (idle)
+                swapf   funcOutBits,w   ; generate bitmask for close/open (upper nibble)
+                pcall   genBitmask
+                outputOff               ; switch close/open off
                 goto    dispatchCont
 
 ; close/open command (global 0x5F/0x7F bit 3, or 0x4Y/0x6Y for our output):
-;   idle                    -> start at once in that direction (state S01, T3)
-;   running, same direction -> restart T3
-;   running, other direction-> stop, protection interval, then start (state 3/4)
-;   protection interval     -> start when it has elapsed (state 3/4)
+;   idle                     -> start in that direction
+;   running/starting, same   -> running: restart T3; starting: nothing
+;   running/starting, other  -> stop, protection pause, then start (state 3/4)
+;   protection pause         -> start when it has elapsed (state 3/4)
 fAwningC        movlw   0x03            ; close
                 goto    fAwningCmd
 fAwningO        movlw   0x04            ; open
 fAwningCmd      movwf   funcNumParams
                 movfw   paramPtr2
                 movwf   FSR
-                tstf    INDF
+                movfw   INDF
                 bz      fAwningGo       ; idle
-                movlw   0x01
-                xorwf   INDF,w
-                bnz     fAwningCmd2     ; protection interval
+                xorlw   0x01
+                bz      fAwningCmd0     ; running
+                movfw   INDF
+                xorlw   0x05
+                bnz     fAwningCmd2     ; protection pause
 
-                swapf   funcOutBits,w   ; running: which direction?
+fAwningCmd0     swapf   funcOutBits,w   ; running or starting: which direction?
                 pcall   genBitmask
                 movfw   outputLo
                 andwf   bitmaskLo,w
@@ -642,25 +666,17 @@ fAwningCmd      movwf   funcNumParams
                 goto    fAwningCmd1a
 fAwningCmd1     movlw   0x04            ; opening
 fAwningCmd1a    xorwf   funcNumParams,w
-                bz      fAwningGo       ; same direction: restart T3
-                goto    fAwningStop1    ; other direction: stop first
-
-fAwningCmd2     movfw   funcNumParams   ; start after the protection interval
-                movwf   INDF
-                goto    dispatchCont
-
-fAwningGo       movfw   paramPtr2       ; start in direction funcNumParams (3 close, 4 open)
+                bnz     fAwningStop1    ; other direction: stop first
+                movfw   paramPtr2
                 movwf   FSR
-                movlw   0x01            ; state S01 (running)
+                movlw   0x01
+                xorwf   INDF,w
+                bz      fAwningT3       ; running, same direction: restart T3
+                goto    dispatchCont    ; starting, same direction
+
+fAwningCmd2     movfw   funcNumParams   ; start after the protection pause
                 movwf   INDF
-                swapf   funcOutBits,w   ; generate bitmask for close/open (upper nibble)
-                pcall   genBitmask
-                btfss   funcNumParams,2
-                goto    fAwningGo1
-                outputOn                ; switch close/open on (open)
-                goto    fAwningS00b
-fAwningGo1      outputOff               ; switch close/open off (close)
-                goto    fAwningS00b     ;}
+                goto    dispatchCont    ;}
 
 
 fBlind          ;{
@@ -718,6 +734,11 @@ fBlindB         btfsc   funcUber,7      ; test for down/up mode
                 goto    fBlindD         ; blinds down
                 goto    fBlindU         ; blinds up
 
+; states (in addition to the diagram):
+;   5 key start: direction set, power after 96 ms, then S01
+;   6 command start: direction set, power after 96 ms, then S03 (full run)
+;   7 / 8 like S04, then command start up / down
+; Relay order: start = direction, 96 ms, power; stop = power, 160 ms, direction off.
 fBlindA         btfsc   funcSemaphore,2 ; check for blinds up
                 goto    fBlindU
 
@@ -726,44 +747,55 @@ fBlindA         btfsc   funcSemaphore,2 ; check for blinds up
 
                 movfw   paramPtr2
                 movwf   FSR
-                tstf    INDF            ; test for state 00
-                bz      fBlindS00
-
-                movlw   0x01
-                xorwf   INDF,w          ; test for state 01
-                bz      fBlindS01
-
-                movlw   0x02
-                xorwf   INDF,w          ; test for state 02
-                bz      fBlindS02
-
-                movlw   0x03
-                xorwf   INDF,w          ; test for state 03
-                bz      fBlindS03
-
-                movlw   0x04
-                xorwf   INDF,w          ; test for state 04
-                bz      fBlindS04
-
-                goto    fBlindStop      ; nothing matched; set state 00
+                movfw   INDF
+                addlw   -0x09
+                bc      fBlindStop      ; unknown state
+                movfw   INDF
+                tabj
+                goto    fBlindS00
+                goto    fBlindS01
+                goto    fBlindS02
+                goto    fBlindS03
+                goto    fBlindS04
+                goto    fBlindS05
+                goto    fBlindS06
+                goto    fBlindS04       ; 7: pause, then up
+                goto    fBlindS04       ; 8: pause, then down
 
 fBlindS00       btfss   rxInput,4       ; check for pressed key (positive edge)
                 goto    dispatchCont
-
-                movlw   0x01            ; next state S01
+                movlw   0x05            ; next state S05 (direction set)
                 movwf   INDF
-
                 swapf   funcOutBits,w   ; generate bitmask for up/down (upper nibble)
                 pcall   genBitmask
                 btfsc   funcUber,5      ; test if second input key (up) matched
                 goto    fBlindS00a      ; no, we move down
                 outputOff               ; switch up/down off (up)
-                goto    fBlindS00b
+                goto    fBlindWait
 fBlindS00a      outputOn                ; switch up/down on (down)
-fBlindS00b      movfw   funcOutBits
+fBlindWait      movfw   funcPrescMode   ; 6 << (0+4) ms = 96 ms until power on
+                andlw   0x0f
+                movwf   funcPrescMode
+                movlw   0x06
+                movwf   funcDelay
+                incf    paramPtr2,w
+                pcall   genDelay
+                goto    dispatchCont
+
+fBlindS05       btfsc   rxInput,4       ; check for pressed key (positive edge)
+                goto    fBlindStop
+                btfsc   rxInput,5       ; check for released key (negative edge)
+                goto    fBlindStop
+                incf    paramPtr2,w
+                pcall   compareTime     ; direction relay settled?
+                bc      dispatchCont    ; not yet
+                movfw   paramPtr2
+                movwf   FSR
+                movlw   0x01            ; next state S01
+                movwf   INDF
+                movfw   funcOutBits
                 pcall   genBitmask      ; generate bitmask for power (lower nibble)
                 outputOn                ; switch power on
-
                 movfw   funcPrescMode   ; set up prescaler
                 andlw   0x0f
                 iorlw   0x70
@@ -774,6 +806,13 @@ fBlindS00b      movfw   funcOutBits
                 pcall   genDelay        ; set up delay T1
                 goto    dispatchCont
 
+fBlindS06       btfsc   rxInput,4       ; check for pressed key (positive edge)
+                goto    fBlindStop
+                incf    paramPtr2,w
+                pcall   compareTime     ; direction relay settled?
+                bc      dispatchCont    ; not yet
+                goto    fBlindS02a      ; power on, full run with T3
+
 fBlindS01       btfsc   rxInput,4       ; check for pressed key (positive edge)
                 goto    fBlindStop
                 btfsc   rxInput,5       ; check for released key (negative edge)
@@ -783,14 +822,14 @@ fBlindS01       btfsc   rxInput,4       ; check for pressed key (positive edge)
                 pcall   compareTime     ; check if delay T1 has elapsed
                 bc      dispatchCont    ; not yet
 
-fBlindS01a      movfw   paramPtr2
+                movfw   paramPtr2
                 movwf   FSR
                 movlw   0x02            ; next state S02
                 movwf   INDF
 
                 movfw   funcOutBits
                 pcall   genBitmask      ; generate bitmask for power (lower nibble)
-                outputOff               ; switch power off
+                outputOff               ; switch power off (direction stays)
 
                 movfw   funcPrescMode   ; set up prescaler
                 andlw   0x0f
@@ -821,7 +860,7 @@ fBlindS02a      movfw   paramPtr2
                 outputOn                ; switch power on
 
                 incf    paramPtr2,w
-                pcall   genDelay        ; set up delay T3
+                pcall   genDelay        ; set up delay T3 (table values)
                 goto    dispatchCont
 
 fBlindS03       btfsc   rxInput,4       ; check for pressed key (positive edge)
@@ -831,23 +870,22 @@ fBlindS03       btfsc   rxInput,4       ; check for pressed key (positive edge)
                 pcall   compareTime     ; check if delay T3 has elapsed
                 bc      dispatchCont    ; not yet
 
-fBlindStop      movfw   paramPtr2
-                movwf   FSR
-                movlw   0x04            ; next state S04 (protection interval)
+fBlindStop      movlw   0x04            ; next state S04 (protection interval)
+                movwf   funcNumParams
+fBlindStop1     movfw   paramPtr2       ; enter with the next state in funcNumParams:
+                movwf   FSR             ; 4 = idle afterwards, 7/8 = up/down afterwards
+                movfw   funcNumParams
                 movwf   INDF
 
                 movfw   funcOutBits
                 pcall   genBitmask      ; generate bitmask for power (lower nibble)
-                outputOff               ; switch power off
-                swapf   funcOutBits,w   ; generate bitmask for up/down (upper nibble)
-                pcall   genBitmask
-                outputOff               ; switch up/down off (up)
-
+                outputOff               ; switch power off (direction stays until the
+                                        ; protection pause has elapsed)
                 movfw   funcPrescMode   ; set up prescaler
                 andlw   0x0f
                 iorlw   0x10
                 movwf   funcPrescMode
-                movlw   0x05            ; set up delay
+                movlw   0x05            ; set up delay: 5 << (1+4) ms = 160 ms
                 movwf   funcDelay
                 incf    paramPtr2,w
                 pcall   genDelay        ; set up delay T4
@@ -864,18 +902,83 @@ fBlindS04       btfsc   rxInput,4       ; check for pressed key (positive edge)
 
                 movfw   paramPtr2
                 movwf   FSR
+                movfw   INDF
+                movwf   funcNumParams   ; 7/8: an up/down command is pending
+                xorlw   0x07
+                bz      fBlindGo        ; (sets the direction itself)
+                movfw   funcNumParams
+                xorlw   0x08
+                bz      fBlindGo
                 clrf    INDF            ; next state is S00 (idle)
+                swapf   funcOutBits,w   ; generate bitmask for up/down (upper nibble)
+                pcall   genBitmask
+                outputOff               ; switch up/down off
                 goto    dispatchCont
 
-fBlindU         swapf   funcOutBits,w   ; generate bitmask for up/down (upper nibble)
-                pcall   genBitmask
-                outputOff               ; switch up/down off (up)
-                goto    fBlindS01a
+; up/down command (global 0x5F/0x7F bit 1, or 0x4Y/0x6Y for our output):
+;   idle                     -> start a full run in that direction
+;   moving/starting, same    -> continue as a full run with a fresh T3
+;   moving/starting, other   -> stop, protection pause, then start (state 7/8)
+;   protection pause         -> start when it has elapsed (state 7/8)
+fBlindU         movlw   0x07            ; up
+                goto    fBlindCmd
+fBlindD         movlw   0x08            ; down
+fBlindCmd       movwf   funcNumParams
+                movfw   paramPtr2
+                movwf   FSR
+                movfw   INDF
+                bz      fBlindGo        ; idle
+                xorlw   0x04
+                bz      fBlindCmd2      ; protection pause
+                movfw   INDF
+                addlw   -0x07
+                bc      fBlindCmd2      ; protection pause with pending start
 
-fBlindD         swapf   funcOutBits,w   ; generate bitmask for up/down (upper nibble)
+                swapf   funcOutBits,w   ; moving or starting: which direction?
                 pcall   genBitmask
+                movfw   outputLo
+                andwf   bitmaskLo,w
+                skpz
+                goto    fBlindCmd1      ; up/down output on: down
+                movfw   outputHi
+                andwf   bitmaskHi,w
+                skpz
+                goto    fBlindCmd1
+                movlw   0x07            ; up
+                goto    fBlindCmd1a
+fBlindCmd1      movlw   0x08            ; down
+fBlindCmd1a     xorwf   funcNumParams,w
+                bnz     fBlindStop1     ; other direction: stop first
+                movfw   paramPtr2
+                movwf   FSR
+                movfw   INDF
+                xorlw   0x05
+                bz      fBlindCmd3      ; key start pending: make it a full run
+                movfw   INDF
+                xorlw   0x06
+                bz      dispatchCont    ; command start pending: nothing to do
+                goto    fBlindS02a      ; moving: power on, fresh T3
+
+fBlindCmd2      movfw   funcNumParams   ; start after the protection pause
+                movwf   INDF
+                goto    dispatchCont
+
+fBlindCmd3      movlw   0x06
+                movwf   INDF
+                goto    dispatchCont
+
+fBlindGo        movfw   paramPtr2       ; command start in direction funcNumParams
+                movwf   FSR             ; (7 up, 8 down): state 6, power after 96 ms
+                movlw   0x06
+                movwf   INDF
+                swapf   funcOutBits,w   ; generate bitmask for up/down (upper nibble)
+                pcall   genBitmask
+                btfss   funcNumParams,3
+                goto    fBlindGo1
                 outputOn                ; switch up/down on (down)
-                goto    fBlindS01a      ;}
+                goto    fBlindWait
+fBlindGo1       outputOff               ; switch up/down off (up)
+                goto    fBlindWait      ;}
 
 
 fWindow         ;{
@@ -1125,7 +1228,11 @@ fWindowStop     movfw   paramPtr2
                 pcall   genBitmask
                 outputOff               ; switch close off
 
-                movlw   0x01            ; we use only the prescaler for this delay
+                movfw   funcPrescMode   ; fixed protection pause, independent of the
+                andlw   0x0f            ; table prescaler: 5 << (1+4) ms = 160 ms
+                iorlw   0x10
+                movwf   funcPrescMode
+                movlw   0x05
                 movwf   funcDelay
                 incf    paramPtr2,w
                 pcall   genDelay        ; set up delay T4
