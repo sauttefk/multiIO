@@ -631,10 +631,38 @@ rxCheckBuffer
                 incf    rxPutPtr,f      ; increment write pointer
                 movlw   (BUFSIZE)-1     ; BUFSIZE must be to the power of 2
                 andwf   rxPutPtr,f      ; mask write pointer to get easy wrap around
-                return
+                goto    iTxOff
 
 rxBufferFull                            ; no room for more bytes, set overrun flag
 ;               bsf     _BufferOverrun
 rxDiscardByte                           ; optional an error flag could be set to indicate comm error.
                 tstf    RCREG           ; read byte and discard
+                ;}
+
+iTxOff          ;{
+; Release the RS485 driver right after the stop bit of our last byte, so the
+; next sender can start at once (iExit only catches it at the next interrupt,
+; up to 2 ms later). We receive our own echo: its receive interrupt comes in
+; the middle of the stop bit. If nothing more is queued (txNum 0) and TXREG
+; is empty (TXIF), only that byte is still shifting out: wait for TRMT, at
+; most about 60 us (one bit is 26 us at 38400 baud). If the echo was of an
+; earlier byte, TRMT stays clear and iExit or the next echo does the job.
+                banksel PORTC
+                btfss   PORTC,5         ; driver enabled?
+                return
+                tstf    txNum           ; more bytes queued
+                skpz
+                return
+                btfss   PIR1,TXIF       ; a byte still waiting in TXREG
+                return
+                movlw   .20             ; 20 x 6 cycles x 0.5 us = 60 us
+                bsf     STATUS,RP0      ; TXSTA is in bank 1
+iTxOff1         btfsc   TXSTA,TRMT
+                goto    iTxOff2
+                addlw   -1
+                bnz     iTxOff1
+                bcf     STATUS,RP0
+                return
+iTxOff2         bcf     STATUS,RP0
+                bcf     PORTC,5         ; disable RS485 transmitter
                 return  ;}
