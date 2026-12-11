@@ -4,9 +4,18 @@ PARAMBASE       equ     $   ;{
 eeDeviceID      equ     $-PARAMBASE
                 de      device
 eeOutputLo      equ     $-PARAMBASE
+ ifdef savedOutputs                     ; bench test only: gpasm -D savedOutputs=0x0320
+                de      low(savedOutputs)
+ else
                 de      0x00
+ endif
 eeOutputHi      equ     $-PARAMBASE
-                de      0x00    ;}
+ ifdef savedOutputs
+                de      high(savedOutputs)
+ else
+                de      0x00
+ endif
+                ;}
 
 actionbase      equ     $-PARAMBASE
 
