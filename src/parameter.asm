@@ -469,8 +469,8 @@ actionbase      equ     $-PARAMBASE
 ;I0A.B  Kind2 Fenster S     O0A.B   Re06    J Wohnen SO D/U
 ;I0A.C  Kind2 Fenster W     O0A.C   Rd07    J Wohnen SW Power
 ;I0A.D  Kind3 Fenster S     O0A.D   Re07    J Wohnen SW D/U
-;I0A.E  Kind3 Fenster W     O0A.E   Rd08    J Wohnen NW D/U
-;I0A.F  Fenster Sabotage    O0A.F   Re08    J Wohnen NW Power
+;I0A.E  Kind3 Fenster W     O0A.E   Rd08    J Wohnen NW Power
+;I0A.F  Fenster Sabotage    O0A.F   Re08    J Wohnen NW D/U
 ; prescale+mode | output | input | device1 | delay(opt) | device2
     de  0x02,0x00			; Kinderbad Tür LED 1 - Dauer aus
     de  0x03,0x01			; Kinderbad Tür LED 2 - Dauer an
@@ -506,6 +506,8 @@ actionbase      equ     $-PARAMBASE
     de  0x5e,0xfe,0xed,0x02,0x81,0x02   ; J Wohnen NW - Treppe EG West C/D
     de  0x5e,0xfe,0x76,0x09,0x81,0x09   ; J Wohnen NW - Eltern Bett NO G/H
     de  0x5e,0xfe,0x0e,0x0e,0x81,0xf0   ; J Wohnen NW - Wind auf
+    de  0x0a,0xba,0x10,0x07             ; Türsperre J Wohnen SO - Wohnen Fenster Süd (I07.0, aktiv = zu)
+    de  0x0a,0x98,0x17,0x04             ; Türsperre J Essen NW - Essen Fenster (I04.7, aktiv = zu)
  endif
 
 
@@ -554,6 +556,7 @@ actionbase      equ     $-PARAMBASE
     de  0x5e,0xfe,0x54,0x0a,0x81,0x0a   ; J Kinderbad - Kinderbad Tür E/F
     de  0x5e,0xfe,0x76,0x09,0x81,0x09   ; J Kinderbad - Eltern Bett NO GH
     de  0x5e,0xfe,0x0e,0x0e,0x81,0xf0   ; J Kinderbad - Wind auf
+    de  0x0a,0x54,0x11,0x07             ; Türsperre J Wohnen Nord - Wohnen Fenster Nord (I07.1, aktiv = zu)
 
  endif
 
@@ -860,8 +863,8 @@ endif
 ;   de  0x09,0x0e,0x0e,0x4f,0x01,0x0d
 ;   de  0x49,0x0f,0x0f,0x4f,0x01,0x0d
     de  0x5d,0xfe,0xef,0x4f,0x81,0x4f   ; J Sonnensegel - Esszimmer P/O
-    de  0x0a,0x98,0x07,0x4d             ; door lock: blind 8/9 stays up while
-                                        ; input 7 of 0x4d (bench: host only) is active
+    de  0x0a,0x98,0x17,0x4d             ; door lock: blind 8/9 stays up while input 7
+                                        ; of 0x4d (bench: host only) is inactive (active = closed, as in the house)
  endif
 
 
