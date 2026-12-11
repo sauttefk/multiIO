@@ -635,7 +635,7 @@ fAwningS02      btfsc   rxInput,4       ; check for pressed key (positive edge)
 
 ; close/open command (global 0x5F/0x7F bit 3, or 0x4Y/0x6Y for our output):
 ;   idle                     -> start in that direction
-;   running/starting, same   -> running: restart T3; starting: nothing
+;   running/starting, same   -> ignored (no retrigger of T3)
 ;   running/starting, other  -> stop, protection pause, then start (state 3/4)
 ;   protection pause         -> start when it has elapsed (state 3/4)
 fAwningC        movlw   0x03            ; close
@@ -667,12 +667,7 @@ fAwningCmd0     swapf   funcOutBits,w   ; running or starting: which direction?
 fAwningCmd1     movlw   0x04            ; opening
 fAwningCmd1a    xorwf   funcNumParams,w
                 bnz     fAwningStop1    ; other direction: stop first
-                movfw   paramPtr2
-                movwf   FSR
-                movlw   0x01
-                xorwf   INDF,w
-                bz      fAwningT3       ; running, same direction: restart T3
-                goto    dispatchCont    ; starting, same direction
+                goto    dispatchCont    ; same direction: no retrigger, T3 keeps running
 
 fAwningCmd2     movfw   funcNumParams   ; start after the protection pause
                 movwf   INDF
@@ -917,7 +912,8 @@ fBlindS04       btfsc   rxInput,4       ; check for pressed key (positive edge)
 
 ; up/down command (global 0x5F/0x7F bit 1, or 0x4Y/0x6Y for our output):
 ;   idle                     -> start a full run in that direction
-;   moving/starting, same    -> continue as a full run with a fresh T3
+;   full run, same direction -> ignored (no retrigger of T3)
+;   key tip run/start, same  -> continue as a full run (T3)
 ;   moving/starting, other   -> stop, protection pause, then start (state 7/8)
 ;   protection pause         -> start when it has elapsed (state 7/8)
 fBlindU         movlw   0x07            ; up
@@ -955,9 +951,12 @@ fBlindCmd1a     xorwf   funcNumParams,w
                 xorlw   0x05
                 bz      fBlindCmd3      ; key start pending: make it a full run
                 movfw   INDF
+                xorlw   0x03
+                bz      dispatchCont    ; full run: no retrigger, T3 keeps running
+                movfw   INDF
                 xorlw   0x06
                 bz      dispatchCont    ; command start pending: nothing to do
-                goto    fBlindS02a      ; moving: power on, fresh T3
+                goto    fBlindS02a      ; key tip run/stop: continue as full run (T3)
 
 fBlindCmd2      movfw   funcNumParams   ; start after the protection pause
                 movwf   INDF

@@ -187,14 +187,15 @@ def run(bus, c, quick=False):
     time.sleep(0.2)
     a = bus.outputs(A)
     c("dann Motor an", a == 0xC000, "A=%04x" % a)
-    t_start = time.time()
+    t_start = time.time() - 0.35          # Motorstart ca. 0,35 s vor diesem Punkt
+    time.sleep(30)
     raw(bus, [0x00, 0x6F, A], 0.3)        # 0x6Y: "auf" fuer Ausgang 15 (gleiche Richtung)
     a = bus.outputs(A)
     c("Einzelbefehl auf, gleiche Richtung: laeuft weiter", a == 0xC000, "A=%04x" % a)
     if not quick:
         time.sleep(max(0, t_start + 68 - time.time()))
         a = bus.outputs(A)
-        c("nach T3 (66 s): Motor aus", a == 0x0000, "A=%04x" % a)
+        c("kein Retrigger: nach T3 (66 s ab Start) Motor aus", a == 0x0000, "A=%04x" % a)
     raw(bus, [0x00, 0x01, A], 0.1)        # aufraeumen
 
     #     Jalousie per Busbefehl (Ausgang 8 = Motor, 9 = Richtung ab): ab, dann auf.
@@ -206,6 +207,15 @@ def run(bus, c, quick=False):
     c("global Jalousie auf waehrend ab: Motor aus, Pause, Richtung auf, Motor",
       (a1, a2, a3) == (0x0200, 0x0000, 0x0100), "A=%04x %04x %04x" % (a1, a2, a3))
     raw(bus, [0x00, 0x01, A], 0.1)
+    if not quick:
+        raw(bus, [0x00, 0x7F, 0x02], 0.4)  # Jalousie ab, voller Lauf (T3 = 66 s)
+        t_start = time.time() - 0.3
+        time.sleep(30)
+        raw(bus, [0x00, 0x7F, 0x02], 0.1)  # gleiche Richtung erneut
+        time.sleep(max(0, t_start + 68 - time.time()))
+        a = bus.outputs(A)
+        c("Jalousie kein Retrigger: nach T3 (66 s ab Start) aus", a == 0x0000, "A=%04x" % a)
+        raw(bus, [0x00, 0x01, A], 0.1)
 
     # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
     raw(bus, [0x00, 0x02, B], 0.5)
