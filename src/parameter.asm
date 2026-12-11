@@ -30,7 +30,10 @@ actionbase      equ     $-PARAMBASE
 ; mode 7 - 0/0 unused: ends the table
 ; mode 8 - 5/5 retriggerable timer
 ; mode 9 - 6/6 blinker (delay: frequency and duty cycle, input bit 4: inverted)
-; mode a - 0/0 unused: ends the table
+; mode a - 4/4 door lock for a blind: output as the blind's entry, input = door
+;              input (bit 4: input active means door closed), device1 = door
+;              module. While the door is open, bus commands "down" (global 7F
+;              with blinds bit, single 6Y) are ignored; keys still work.
 ; mode b - 0/0 unused: ends the table
 ; mode c - 0/0 unused: ends the table
 ; mode d - 6/6 awning (output1: on/off output2: open/close)
@@ -857,6 +860,8 @@ endif
 ;   de  0x09,0x0e,0x0e,0x4f,0x01,0x0d
 ;   de  0x49,0x0f,0x0f,0x4f,0x01,0x0d
     de  0x5d,0xfe,0xef,0x4f,0x81,0x4f   ; J Sonnensegel - Esszimmer P/O
+    de  0x0a,0x98,0x07,0x4d             ; door lock: blind 8/9 stays up while
+                                        ; input 7 of 0x4d (bench: host only) is active
  endif
 
 

@@ -338,6 +338,45 @@ def run(bus, c, quick=False):
         c("nach Belegung: beide senden ihren Status nach", late == sorted((A, B)),
           " ".join("%02x@%.0fms" % (s[1], (s[0] - t_end) * 1000) for s in bus.status))
 
+    # 15. Tuersperre (0x4f: Jalousie 8/9, Tuer = Eingang 7 von 0x4d, nur vom Host gespielt).
+    D, MOT = 0x4D, 0x0300
+    def door_reset():
+        raw(bus, [0x00, 0x02, A], 0.8)    # Jalousie anhalten; Tuerzustand gilt dann als zu
+    def blind():
+        return (bus.outputs(A) or 0) & MOT
+    door_reset()
+    raw(bus, [0x00, 0x17, D], 0.1)        # Flanke: Tuer auf
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    c("Tuer offen (Flanke): global ab ignoriert", blind() == 0, h(blind()))
+    raw(bus, [0x00, 0x68, A], 0.5)
+    c("Tuer offen: einzeln ab (00 68 4f) ignoriert", blind() == 0, h(blind()))
+    raw(bus, [0x00, 0x18, A], 0.5)        # Taster ab (Eingang 8 von 0x4f)
+    a = blind()
+    raw(bus, [0x00, 0x28, A], 0.1)
+    c("Tuer offen: Taster faehrt trotzdem", a == MOT, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x17, D], 0.1)
+    raw(bus, [0x00, 0x5F, 0x02], 0.5)
+    a = blind()
+    c("Tuer offen: global auf faehrt", a == 0x0100, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x17, D], 0.1)
+    raw(bus, [0x00, 0x27, D], 0.1)        # Flanke: Tuer zu
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    a = blind()
+    c("Tuer zu (Flanke): global ab faehrt", a == MOT, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x30, D, 0x80, 0x00, 0x00, 0x00], 0.1)   # Status: Eingang 7 aktiv
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    c("Tuer offen (Statusframe): global ab ignoriert", blind() == 0, h(blind()))
+    raw(bus, [0x00, 0x30, D, 0x00, 0x00, 0x00, 0x00], 0.1)   # Status: Eingang 7 inaktiv
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    a = blind()
+    c("Tuer zu (Statusframe): global ab faehrt", a == MOT, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x01, 0xFF], 0.1)
+    raw(bus, [0x00, 0x02, A], 0.8)        # gespeicherte Ausgaenge wieder 0
+
     # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
     raw(bus, [0x00, 0x02, B], 0.5)
     c("Reset von 0x4e: antwortet danach wieder", alive(bus, B))

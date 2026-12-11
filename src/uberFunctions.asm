@@ -319,6 +319,24 @@ fWrConfig5      movlw   0x0f
                 goto    sendCfgBlk
                 ;}
 
+fStatus         ;{
+; status frame 00 30 ID inLo inHi outLo outHi: the inputs update the door
+; locks watching device ID, the outputs are skipped
+                pcall   getRxTO
+                bc      parseRxE        ; frame broken off
+                banksel doorInLo
+                movwf   doorInLo
+                pcall   getRxTO
+                bc      parseRxE
+                banksel doorInHi
+                movwf   doorInHi
+                banksel skipRxCnt
+                movlw   STATSKIP-2
+                movwf   skipRxCnt       ; outLo, outHi
+                longcall doorStatus
+                goto    parseRxE
+                ;}
+
 getRxTO         ;{
 ; wait for the next received byte, give up after RXTIMEOUT without one
 ; out: W = byte and C clear, or C set on timeout; bank 0 selected

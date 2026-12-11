@@ -185,11 +185,9 @@ parseRx3        pcall   txConfirm       ; edge detected
                                         ; neither positive nor negative edge
 parseRx4        movfw   rxByte1
                 xorlw   CMDSTATUS       ; status frame: ours confirms a send,
-                bnz     parseRx4a       ; the payload is skipped
+                bnz     parseRx4a       ; the inputs feed door locks
                 pcall   txConfirm
-                movlw   STATSKIP
-                movwf   skipRxCnt
-                goto    parseRxE
+                goto    fStatus
 
 parseRx4a       movfw   rxByte1
                 xorlw   CMDOFF          ; check for power off command

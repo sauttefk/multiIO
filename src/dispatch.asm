@@ -23,7 +23,7 @@ dispatchLoop    movlw   prescale_Mode
 
                 pcall   numParameter    ; number of eeprom parameters
                 movwf   temp1
-                tstf    temp1           ; unknown mode (7, a, b, c, or X0): its length is
+                tstf    temp1           ; unknown mode (7, b, c, or X0): its length is
                 skpnz                   ; unknown, so stop evaluating the table here
                 return                  ; instead of looping on it forever
 
@@ -135,7 +135,7 @@ dispatchLoop5   movfw   funcPrescMode
                 return                  ; mode 7 - nop
                 goto    fTimerR         ; mode 8 - retriggerable timer
                 goto    fBlinker        ; mode 9 - blinker
-                return                  ; mode a - nop
+                goto    fDoor           ; mode a - door lock for a blind
                 return                  ; mode b - nop
                 return                  ; mode c - nop
                 goto    fAwning         ; mode d - awning (output1: on/off output2: open/close)
@@ -278,6 +278,83 @@ funcRamPtr      movwf   temp3           ; W = output number -> W = its function 
                 return
                 ;}
 
+doorStatus      ;{
+; A status frame of device rxByte2 came with inputs doorInLo/Hi: set the door
+; flag of every door lock entry (mode a) that watches an input of that device.
+; uses: paramPtr1, funcPrescMode, funcNumParams, funcOutBits, funcTypeInput, temp1-3
+                banksel paramPtr1
+                movlw   actionbase
+                movwf   paramPtr1
+doorSt1         movfw   paramPtr1
+                pcall   eeRead
+                banksel funcPrescMode
+                movwf   funcPrescMode
+                tstf    funcPrescMode
+                skpnz
+                return                  ; end of table
+                pcall   numParameter
+                movwf   funcNumParams
+                tstf    funcNumParams
+                skpnz
+                return                  ; unknown mode: the table ends here
+                movfw   funcPrescMode
+                andlw   0x0f
+                xorlw   0x0a
+                bnz     doorStN         ; not a door lock
+                movlw   devID1
+                addwf   paramPtr1,w
+                pcall   eeRead
+                banksel rxByte2
+                xorwf   rxByte2,w
+                bnz     doorStN         ; another door device
+                movlw   input
+                addwf   paramPtr1,w
+                pcall   eeRead
+                banksel funcTypeInput
+                movwf   funcTypeInput
+                pcall   genBitmaskIn    ; bitmaskLo/Hi = bit of the door input
+                banksel doorInLo
+                movfw   doorInLo
+                movwf   temp1
+                movfw   doorInHi
+                movwf   temp2
+                banksel bitmaskLo
+                movfw   bitmaskLo
+                andwf   temp1,f
+                movfw   bitmaskHi
+                andwf   temp2,w
+                iorwf   temp1,w         ; Z: input inactive
+                movlw   0x00
+                skpz
+                movlw   0x01            ; input active
+                btfsc   funcTypeInput,4 ; inverted: active means closed
+                xorlw   0x01
+                movwf   temp1           ; 1: door open
+                movlw   output
+                addwf   paramPtr1,w
+                pcall   eeRead
+                banksel funcOutBits
+                movwf   funcOutBits
+                swapf   funcOutBits,w   ; direction output of the blind
+                andlw   0x0f            ; (its function ram holds the door flag)
+                pcall   funcRamPtr
+                movwf   FSR
+                bankisel functionRam
+                movfw   temp1
+                movwf   INDF
+                bcf     STATUS,IRP
+                banksel paramPtr1
+doorStN         movfw   funcNumParams
+                addwf   paramPtr1,f
+                skpnc
+                return                  ; ran past the end of the eeprom
+                goto    doorSt1
+
+genBitmaskIn    movfw   funcTypeInput   ; bitmask of input (low nibble of funcTypeInput)
+                andlw   0x0f
+                goto    genBitmask
+                ;}
+
 dispatchCont    pcall   numParameter
                 addwf   paramPtr1,f
                 goto    dispatchLoop
@@ -302,7 +379,7 @@ numParameter    clrf    temp2
                 retlw   0x00            ; mode 7 - nop
                 retlw   0x05            ; mode 8 - retriggerable timer
                 retlw   0x06            ; mode 9 - blinker
-                retlw   0x00            ; mode a - nop
+                retlw   0x04            ; mode a - door lock for a blind
                 retlw   0x00            ; mode b - nop
                 retlw   0x00            ; mode c - nop
                 retlw   0x06            ; mode d - awning (output1: on/off output2: open/close)
@@ -319,7 +396,7 @@ numParameter    clrf    temp2
                 retlw   0x00            ; mode 7+ - nop
                 retlw   0x05            ; mode 8+ - retriggerable timer
                 retlw   0x06            ; mode 9+ - blinker
-                retlw   0x00            ; mode a+ - nop
+                retlw   0x04            ; mode a+ - door lock for a blind
                 retlw   0x00            ; mode b+ - nop
                 retlw   0x00            ; mode c+ - nop
                 retlw   0x06            ; mode d+ - awning (output1: on/off output2: open/close)

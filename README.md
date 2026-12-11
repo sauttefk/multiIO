@@ -245,7 +245,7 @@ Jeder Ausgang kann individuell in verschiedenen Modi betrieben werden. Die Konfi
 ### Grundmodi
 - **Mode 0 - Tabellenende**
   - Ein Modusbyte 0 beendet die Aktionstabelle.
-  - Modi 7, a, b, c sind nicht belegt: Ein solcher Eintrag beendet die
+  - Modi 7, b, c sind nicht belegt: Ein solcher Eintrag beendet die
     Auswertung ebenfalls (seine Länge ist unbekannt); `bench/config.py`
     lehnt solche Tabellen ab.
 
@@ -296,6 +296,18 @@ Jeder Ausgang kann individuell in verschiedenen Modi betrieben werden. Die Konfi
   - Output 2: Hoch/Runter (Richtung)
   - Endschalter-Überwachung
   - Zwischenpositionen möglich
+
+- **Mode A - Türsperre für eine Jalousie (4 Byte)**
+  - Eintrag: `0a | Ausgänge wie im Jalousie-Eintrag | Türeingang | Türmodul`,
+    z. B. `de 0x0a,0x98,0x07,0x4d`: Jalousie an Ausgang 8/9, Tür an Eingang 7 von 0x4d.
+  - Bit 4 des Eingangsbytes: Eingang aktiv bedeutet Tür *zu* (sonst: Tür offen).
+  - Solange die Tür offen ist, werden Bus-Befehle „ab“ ignoriert: global `00 7F`
+    mit Jalousie-Bit (auch aus der Cron-Automatik) und einzeln `00 6Y ID`. Taster
+    (Einträge der Tabelle) fahren weiter, „auf“ ist nie gesperrt. Ein gesperrter
+    Befehl verfällt; eine laufende Fahrt bleibt unberührt.
+  - Türzustand aus den Flanken des Türeingangs und aus den Statusframes des
+    Türmoduls (nach einem Neustart spätestens nach 10 s wieder bekannt). Bis dahin
+    gilt die Tür als geschlossen.
 
 - **Mode F - Window Control (6 Ausgänge)**
   - Output 1: Auf (Fenster öffnen)

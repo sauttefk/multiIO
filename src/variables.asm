@@ -129,6 +129,8 @@ statInLo:       1       ; inputs/outputs in the last status frame sent
 statInHi:       1
 statOutLo:      1
 statOutHi:      1
+doorInLo:       1       ; inputs of a status frame, for doorStatus
+doorInHi:       1
                 endc
                 if statOutHi > 0x1ef
                     error "bank 3 ram overflow"

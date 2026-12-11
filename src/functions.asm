@@ -734,7 +734,7 @@ fBlind          ;{
                 bnz     dispatchCont    ; not the output bit we searched for
 
 fBlindB         btfsc   funcUber,7      ; test for down/up mode
-                goto    fBlindD         ; blinds down
+                goto    fBlindDL        ; blinds down (unless a door is open)
                 goto    fBlindU         ; blinds up
 
 ; states (in addition to the diagram):
@@ -746,7 +746,7 @@ fBlindA         btfsc   funcSemaphore,2 ; check for blinds up
                 goto    fBlindU
 
                 btfsc   funcSemaphore,3 ; check for blinds down
-                goto    fBlindD
+                goto    fBlindDL
 
                 movfw   paramPtr2
                 movwf   FSR
@@ -928,6 +928,12 @@ fBlindS04a
 ;   key tip run/start, same  -> continue as a full run (T3)
 ;   moving/starting, other   -> stop, protection pause, then start (state 7/8)
 ;   protection pause         -> start when it has elapsed (state 7/8)
+fBlindDL        movfw   paramPtr3       ; bus command down: ignored while a door
+                movwf   FSR             ; lock (mode a) reports the door open; the
+                btfsc   INDF,0          ; flag lives in the function ram of the
+                goto    dispatchCont    ; direction output (unused by the blind)
+                goto    fBlindD
+
 fBlindU         movlw   0x07            ; up
                 goto    fBlindCmd
 fBlindD         movlw   0x08            ; down
@@ -1265,3 +1271,23 @@ fWindowS04      btfsc   rxInput,4       ; check for pressed key (positive edge)
                 movwf   FSR
                 clrf    INDF            ; next state is S00 (idle)
                 goto    dispatchCont    ;}
+
+fDoor           ;{
+; door lock for a blind (mode a): prescale_Mode | output (as the blind's) |
+; input (bit 4: input active means door closed) | device1 (door module).
+; An edge of the door input sets the door flag in the function ram of the
+; blind's direction output; fBlind ignores bus commands "down" while it is set.
+; Status frames of the door module set it as well (doorStatus).
+                btfsc   funcUber,6      ; service mode: nothing to do
+                goto    dispatchCont
+                movfw   paramPtr3
+                movwf   FSR
+                bankisel    functionRam
+                movlw   0x00
+                btfsc   rxInput,4       ; positive edge: input active
+                movlw   0x01
+                btfsc   funcTypeInput,4 ; inverted: active means closed
+                xorlw   0x01
+                movwf   INDF            ; 1: door open
+                goto    dispatchCont
+                ;}
