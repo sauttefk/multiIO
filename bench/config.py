@@ -21,7 +21,8 @@ die Nutzdaten nicht und kann Bytefolgen darin als Kommandos ausfuehren.
 
 Aufruf:
   config.py read  ID [-o datei.bin]          ganzes EEPROM lesen (hexdump oder Datei)
-  config.py write ID datei.hex|datei.bin     EEPROM-Abbild schreiben (Hex aus gpasm)
+  config.py write ID datei.hex|datei.bin     EEPROM-Abbild schreiben (Hex aus gpasm),
+                                             --force schreibt trotz Tabellenwarnung
   config.py diff  ID datei.hex|datei.bin     nur vergleichen
   ID hexadezimal, z. B. 4f
 """
@@ -46,6 +47,10 @@ def crc8(data, c=0):
 
 class ConfigError(Exception):
     pass
+
+
+class ImageRejected(ConfigError):
+    """Abbild vor dem Schreiben abgelehnt; am Modul wurde nichts veraendert."""
 
 
 def _answer(dev, blk, r):
@@ -149,7 +154,7 @@ def changed_blocks(cur, new):
 def write_image(bus, dev, new, log=print, force=False):
     problems = check_table(new)
     if problems and not force:
-        raise ConfigError("Abbild abgelehnt: " + "; ".join(problems))
+        raise ImageRejected("Abbild abgelehnt: " + "; ".join(problems))
     cur = read_all(bus, dev)
     todo = changed_blocks(cur, new)
     if not todo:
@@ -190,6 +195,7 @@ def main():
     ap.add_argument("image", nargs="?")
     ap.add_argument("-o", "--out")
     ap.add_argument("--port", default="/dev/ttyUSB0")
+    ap.add_argument("--force", action="store_true", help="auch ein Abbild schreiben, das die Tabellenpruefung beanstandet")
     args = ap.parse_args()
     check_host_temp(70)
     bus = Bus(args.port)
@@ -210,10 +216,10 @@ def main():
                 d = changed_blocks(read_all(bus, args.id), new)
                 print("abweichende Bloecke: %s" % (d or "keine"))
                 sys.exit(1 if d else 0)
-            write_image(bus, args.id, new)
+            write_image(bus, args.id, new, force=args.force)
     except ConfigError as e:
         msg = "Fehler: %s" % e
-        if args.cmd == "write" and "abgelehnt" not in str(e):
+        if args.cmd == "write" and not isinstance(e, ImageRejected):
             msg += ("\nDie Tabelle kann jetzt deaktiviert sein (Byte 3 = 0, Modul inaktiv)."
                     "\nDenselben write-Aufruf wiederholen, er setzt fort.")
         raise SystemExit(msg)

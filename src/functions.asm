@@ -611,8 +611,12 @@ fAwningStop1    movfw   paramPtr2       ; enter with the next state in funcNumPa
 
 fAwningS02      btfsc   rxInput,4       ; check for pressed key (positive edge)
                 goto    fAwningStop
-                btfsc   rxInput,5       ; check for released key (negative edge)
-                goto    fAwningStop
+                btfss   rxInput,5       ; check for released key (negative edge)
+                goto    fAwningS02a
+                movfw   INDF            ; a release keeps a pending command (3/4)
+                xorlw   0x02
+                bz      fAwningStop
+fAwningS02a
 
                 incf    paramPtr2,w
                 pcall   compareTime     ; check if delay T4 has elapsed
@@ -650,7 +654,11 @@ fAwningCmd      movwf   funcNumParams
                 bz      fAwningCmd0     ; running
                 movfw   INDF
                 xorlw   0x05
-                bnz     fAwningCmd2     ; protection pause
+                bz      fAwningCmd0     ; starting
+                movfw   INDF
+                addlw   -0x05
+                bc      fAwningStop1    ; unknown state: stop, then start
+                goto    fAwningCmd2     ; protection pause (2..4)
 
 fAwningCmd0     swapf   funcOutBits,w   ; running or starting: which direction?
                 pcall   genBitmask
@@ -888,8 +896,12 @@ fBlindStop1     movfw   paramPtr2       ; enter with the next state in funcNumPa
 
 fBlindS04       btfsc   rxInput,4       ; check for pressed key (positive edge)
                 goto    fBlindStop
-                btfsc   rxInput,5       ; check for released key (negative edge)
-                goto    fBlindStop
+                btfss   rxInput,5       ; check for released key (negative edge)
+                goto    fBlindS04a
+                movfw   INDF            ; a release keeps a pending command (7/8)
+                xorlw   0x04
+                bz      fBlindStop
+fBlindS04a
 
                 incf    paramPtr2,w
                 pcall   compareTime     ; check if delay T4 has elapsed
@@ -926,6 +938,9 @@ fBlindCmd       movwf   funcNumParams
                 bz      fBlindGo        ; idle
                 xorlw   0x04
                 bz      fBlindCmd2      ; protection pause
+                movfw   INDF
+                addlw   -0x09
+                bc      fBlindStop1     ; unknown state: stop, then start
                 movfw   INDF
                 addlw   -0x07
                 bc      fBlindCmd2      ; protection pause with pending start

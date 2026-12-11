@@ -49,6 +49,22 @@ def raw(bus, data, seconds=0.3):
     return rx[len(data):]
 
 
+def h(v):
+    """Ausgangswert fuer die Meldung; None (keine Antwort) als ----."""
+    return "----" if v is None else "%04x" % v
+
+
+def trace(bus, dev, seconds, step=0.02):
+    """Ausgaenge ueber `seconds` abtasten; Folge der verschiedenen Werte."""
+    seq, end = [], time.time() + seconds
+    while time.time() < end:
+        v = bus.outputs(dev)
+        if v is not None and (not seq or seq[-1] != v):
+            seq.append(v)
+        time.sleep(step)
+    return seq
+
+
 def alive(bus, dev):
     return raw(bus, [0x00, 0x04, dev], 0.1) == bytes([0x00, 0x03, dev])
 
@@ -59,12 +75,15 @@ def run(bus, c, quick=False):
 
     # 1. Zeit setzen fuer B: die 5 Zeitbytes duerfen A nicht als Kommando erreichen.
     #    Die Bytes 00 94 4f bedeuten fuer A "Ausgang 4 setzen".
+    r0 = raw(bus, [0x00, 0x0A, B], 0.15)
+    t_before = int.from_bytes(r0[3:8], "little") if len(r0) == 8 else None
     raw(bus, [0x00, 0x09, B, 0x00, 0x94, A, 0x00, 0x00])
     a = bus.outputs(A)
-    c("Zeit setzen fuer 0x4e laesst 0x4f unberuehrt", a == 0, "A=%s" % (a if a is None else "%04x" % a))
+    c("Zeit setzen fuer 0x4e laesst 0x4f unberuehrt", a == 0, "A=%s" % h(a))
     r = raw(bus, [0x00, 0x0A, B], 0.15)
     tb = int.from_bytes(r[3:8], "little") if len(r) == 8 else None
-    ok = r[:3] == bytes([0x00, 0x0B, B]) and tb is not None and 0 < tb < 0x4F9400
+    ok = (r[:3] == bytes([0x00, 0x0B, B]) and tb is not None and t_before is not None
+          and 0 <= tb - t_before < 2000)    # lief normal weiter, kein Sprung
     c("Zeit setzen wird ignoriert (laufende Zeiten bleiben gueltig)", ok, r.hex(" "))
     raw(bus, [0x00, 0x84, A], 0.05)     # aufraeumen, falls Ausgang 4 doch gesetzt wurde
 
@@ -96,7 +115,7 @@ def run(bus, c, quick=False):
     #    nicht wie globale Befehle wirken: 00 72 08 waere sonst "alle Markisen auf".
     raw(bus, [0x00, 0x72, 0x08], 0.3)
     a = bus.outputs(A)
-    c("Gruppenbefehl 00 72 08 wirkt nicht global", a == 0, "A=%04x" % a)
+    c("Gruppenbefehl 00 72 08 wirkt nicht global", a == 0, "A=%s" % h(a))
     #    Blinker (0x4f Ausgang 2, Eintrag ...,0x04,0x04): Byte 5 ist die Aus-Zeit,
     #    keine zweite Geraete-ID. Flanke von Geraet 0x04 darf nichts starten.
     raw(bus, [0x00, 0x10, 0x04], 0.05)
@@ -177,36 +196,41 @@ def run(bus, c, quick=False):
     #     Frueher setzte der Befehl den Zustand nicht: Motor lief bis zum naechsten Tastendruck.
     raw(bus, [0x00, 0x5F, 0x08], 0.3)
     a = bus.outputs(A)
-    c("global Markise zu: Motor an, Richtung zu", a == 0x4000, "A=%04x" % a)
+    c("global Markise zu: Motor an, Richtung zu", a == 0x4000, "A=%s" % h(a))
     raw(bus, [0x00, 0x7F, 0x08], 0.02)
-    a = bus.outputs(A)
-    c("global Markise auf waehrend zu: erst Stopp", a == 0x0000, "A=%04x" % a)
-    time.sleep(0.15)
-    a = bus.outputs(A)
-    c("nach Schutzpause: erst Richtung auf", a == 0x8000, "A=%04x" % a)
-    time.sleep(0.2)
-    a = bus.outputs(A)
-    c("dann Motor an", a == 0xC000, "A=%04x" % a)
+    seq = trace(bus, A, 0.6)
+    c("Markise auf waehrend zu: Stopp, Pause, Richtung auf, Motor",
+      seq == [0x0000, 0x8000, 0xC000], " ".join(h(v) for v in seq))
     t_start = time.time() - 0.35          # Motorstart ca. 0,35 s vor diesem Punkt
     time.sleep(30)
     raw(bus, [0x00, 0x6F, A], 0.3)        # 0x6Y: "auf" fuer Ausgang 15 (gleiche Richtung)
     a = bus.outputs(A)
-    c("Einzelbefehl auf, gleiche Richtung: laeuft weiter", a == 0xC000, "A=%04x" % a)
+    c("Einzelbefehl auf, gleiche Richtung: laeuft weiter", a == 0xC000, "A=%s" % h(a))
     if not quick:
         time.sleep(max(0, t_start + 68 - time.time()))
         a = bus.outputs(A)
-        c("kein Retrigger: nach T3 (66 s ab Start) Motor aus", a == 0x0000, "A=%04x" % a)
+        c("kein Retrigger: nach T3 (66 s ab Start) Motor aus", a == 0x0000, "A=%s" % h(a))
     raw(bus, [0x00, 0x01, A], 0.1)        # aufraeumen
 
     #     Jalousie per Busbefehl (Ausgang 8 = Motor, 9 = Richtung ab): ab, dann auf.
     raw(bus, [0x00, 0x7F, 0x02], 0.02)
-    a1 = bus.outputs(A); time.sleep(0.2); a2 = bus.outputs(A)
-    c("global Jalousie ab: erst Richtung, dann Motor", (a1, a2) == (0x0200, 0x0300), "A=%04x %04x" % (a1, a2))
+    seq = trace(bus, A, 0.4)
+    c("global Jalousie ab: erst Richtung, dann Motor", seq == [0x0200, 0x0300], " ".join(h(v) for v in seq))
     raw(bus, [0x00, 0x5F, 0x02], 0.02)
-    a1 = bus.outputs(A); time.sleep(0.2); a2 = bus.outputs(A); time.sleep(0.2); a3 = bus.outputs(A)
+    seq = trace(bus, A, 0.6)
     c("global Jalousie auf waehrend ab: Motor aus, Pause, Richtung auf, Motor",
-      (a1, a2, a3) == (0x0200, 0x0000, 0x0100), "A=%04x %04x %04x" % (a1, a2, a3))
+      seq == [0x0200, 0x0000, 0x0100], " ".join(h(v) for v in seq))
     raw(bus, [0x00, 0x01, A], 0.1)
+    time.sleep(0.3)
+    #     Taste "ab" gehalten, zentral "auf", dann Taste los: der vorgemerkte Befehl
+    #     darf durch das Loslassen in der Schutzpause nicht verloren gehen.
+    raw(bus, [0x00, 0x18, A], 0.3)        # Eingang 8 (ab) gedrueckt
+    raw(bus, [0x00, 0x5F, 0x02], 0.03)    # global Jalousie auf
+    raw(bus, [0x00, 0x28, A], 0.02)        # Eingang 8 losgelassen (in der Schutzpause)
+    seq = trace(bus, A, 0.7)
+    c("Loslassen in der Schutzpause behaelt zentralen Befehl", seq[-1:] == [0x0100],
+      " ".join(h(v) for v in seq))
+    raw(bus, [0x00, 0x01, 0xFF], 0.1)     # alle aus (auch 0x4e)
     if not quick:
         raw(bus, [0x00, 0x7F, 0x02], 0.4)  # Jalousie ab, voller Lauf (T3 = 66 s)
         t_start = time.time() - 0.3
@@ -214,7 +238,7 @@ def run(bus, c, quick=False):
         raw(bus, [0x00, 0x7F, 0x02], 0.1)  # gleiche Richtung erneut
         time.sleep(max(0, t_start + 68 - time.time()))
         a = bus.outputs(A)
-        c("Jalousie kein Retrigger: nach T3 (66 s ab Start) aus", a == 0x0000, "A=%04x" % a)
+        c("Jalousie kein Retrigger: nach T3 (66 s ab Start) aus", a == 0x0000, "A=%s" % h(a))
         raw(bus, [0x00, 0x01, A], 0.1)
 
     # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
