@@ -82,6 +82,10 @@ DEFINES         ;{
                          ; eeprom bytes 0..2 (device ID, saved outputs) are never written.
 #define CFGBLKSKIP  .18  ; bytes after ID in CMDCGACK/CMDCSET: blk, 16 data, crc
 #define RXTIMEOUT   .25  ; silent gap (2 ms ticks) after which an incomplete frame is dropped
+#define TXSLOTS     0x03 ; event frames: bus silent for 1 + (ID & TXSLOTS) ticks before sending
+#define TXBACKOFF   0x07 ; after a collision: 2 + (random & TXBACKOFF) ticks
+#define ECHOTICKS   .3   ; no correct echo after this silence (2 ms ticks): collision
+#define TXTRIES     .8   ; sends of one event frame before it is dropped
 #define CMDNEEDCFG  0x0F ;| 0x0F  | 0xFF  |       |       |      | need config (after pressing key)
 
 #define CMDPEDGE    0x10 ;| 0x1Y  | ID    |       |       |  ok  | positive edge on input Y on device ID

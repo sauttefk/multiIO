@@ -57,6 +57,10 @@ msgNum:         1
 msgLo:          1
 msgHi:          1
 msgID:          1
+msgPhase:       1       ; 0 next queue entry, 1 positive edges, 2 negative edges
+txFrame:        1       ; pending event frame command, 0 none; bit 7: sent, echo awaited
+txTries:        1
+txWait:         1       ; silent ticks needed before sending
 
 cfgRxCnt:       1
 cfgBlk:         1
