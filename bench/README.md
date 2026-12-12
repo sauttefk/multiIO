@@ -22,6 +22,16 @@ Auslesen hart ausgefallen.
   Die PICkit-3-Scripting-Firmware lässt sich damit nicht aufspielen; dafür
   PICkitminus unter Windows verwenden.
 - `gpasm` (gputils 1.5.2), `python3-serial`, `python3-usb`.
+- `pk2cmd` auf dem Mac (Apple Silicon, nativ), installiert in `~/.local/bin` zusammen mit
+  `PK2DeviceFile.dat` 2.64.36 (vom Bench; `pk2cmd` sucht sie im PATH):
+  ```sh
+  git clone https://github.com/jaka-fi/pk2cmd && cd pk2cmd/pk2cmd   # braucht brew libusb
+  sed -i '' 's/^#ifndef __APPLE__$/#if !defined(__APPLE__) || !defined(MACOSX_HID)/' pk2usb.h
+  make TARGET=freebsd LIBUSB=/opt/homebrew CC=c++ DBG="-O2 -w"
+  ```
+  Die Änderung in `pk2usb.h` ist nötig, weil der Header auf macOS sonst den alten
+  IOKit-Weg statt libusb annimmt. Mit angeschlossenem PICkit noch nicht getestet;
+  macOS belegt HID-Geräte selbst, eventuell ist `sudo` nötig.
 
 ## Programmieren und auslesen
 
