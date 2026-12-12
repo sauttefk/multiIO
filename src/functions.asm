@@ -767,7 +767,19 @@ fBlindA         btfsc   funcSemaphore,2 ; check for blinds up
 
 fBlindS00       btfss   rxInput,4       ; check for pressed key (positive edge)
                 goto    dispatchCont
-                movlw   0x05            ; next state S05 (direction set)
+                btfss   funcUber,5      ; down key from the central key device of
+                goto    fBlindS00k      ; a door lock (its byte 5): ignored like a
+                movfw   paramPtr3       ; bus command while the door is open
+                movwf   FSR
+                btfss   INDF,0
+                goto    fBlindS00r      ; door closed
+                incf    FSR,f
+                movfw   INDF
+                xorwf   rxDevID,w
+                bz      dispatchCont    ; central key: ignored
+fBlindS00r      movfw   paramPtr2
+                movwf   FSR
+fBlindS00k      movlw   0x05            ; next state S05 (direction set)
                 movwf   INDF
                 swapf   funcOutBits,w   ; generate bitmask for up/down (upper nibble)
                 pcall   genBitmask
@@ -1274,12 +1286,22 @@ fWindowS04      btfsc   rxInput,4       ; check for pressed key (positive edge)
 
 fDoor           ;{
 ; door lock for a blind (mode a): prescale_Mode | output (as the blind's) |
-; input (bit 4: input active means door closed) | device1 (door module).
+; input (bit 4: input active means door closed) | device1 (door module) |
+; central key device (0: none).
 ; An edge of the door input sets the door flag in the function ram of the
-; blind's direction output; fBlind ignores bus commands "down" while it is set.
-; Status frames of the door module set it as well (doorStatus).
-                btfsc   funcUber,6      ; service mode: nothing to do
+; blind's direction output (byte 0); fBlind ignores bus commands "down" and
+; down keys from the central key device (byte 1) while it is set.
+; Status frames of the door module set the flag as well (doorStatus).
+                btfss   funcUber,6      ; service mode: keep the central key
+                goto    fDoor1          ; device in byte 1 (cleared by resets)
+                incf    paramPtr3,w
+                movwf   FSR
+                bankisel    functionRam
+                movfw   funcDelay       ; byte 5 of the entry
+                movwf   INDF
+                bcf     STATUS,IRP
                 goto    dispatchCont
+fDoor1
                 movfw   paramPtr3
                 movwf   FSR
                 bankisel    functionRam

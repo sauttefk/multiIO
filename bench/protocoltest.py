@@ -332,13 +332,14 @@ def run(bus, c, quick=False):
             rx += bus.s.read(4096)
         wr.join()
         t_end = time.time()
+        rx, extra = rx[:len(jam)], rx[len(jam):]   # danach Gelesenes gehoert zum Nachher
         bad = [i for i, x in enumerate(rx) if x != 0xFF]
         info = "%d von %d Byte, %d abweichend" % (len(rx), len(jam), len(bad))
         if bad:                             # Diagnose: wo und was kam dazwischen
             i = bad[0]
             info += "; ab Byte %d (%.2f s): %s" % (i, i * 10 / 38400, rx[max(0, i - 2):i + 10].hex(" "))
         c("Bus belegt: kein Modul sendet dazwischen (Echo unveraendert)", rx == jam, info)
-        after = listen(bus, 0.5, keep_status=True)
+        after = extra + listen(bus, 0.5, keep_status=True)
         strip_status(after, bus.status)
         late = sorted(set(s[1] for s in bus.status))
         c("nach Belegung: beide senden ihren Status nach", late == sorted((A, B)),
@@ -366,6 +367,22 @@ def run(bus, c, quick=False):
     raw(bus, [0x00, 0x5F, 0x02], 0.5)
     a = blind()
     c("Tuer offen: global auf faehrt", a == 0x0100, h(a))
+    #     Zentraltaster (Eintrag mit Byte 5 = 0xc1: Eingang c auf / d ab von 0x4d)
+    door_reset()
+    raw(bus, [0x00, 0x27, D], 0.1)
+    raw(bus, [0x00, 0x1D, D], 0.5)        # Zentraltaster ab gedrueckt
+    a = blind()
+    raw(bus, [0x00, 0x2D, D], 0.1)
+    c("Tuer offen: Zentraltaster ab ignoriert", a == 0, h(a))
+    raw(bus, [0x00, 0x1C, D], 0.5)        # Zentraltaster auf gedrueckt
+    a = blind()
+    raw(bus, [0x00, 0x2C, D], 0.1)
+    c("Tuer offen: Zentraltaster auf faehrt", a == 0x0100, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x1D, D], 0.5)        # Tuer zu (nach Reset): Zentraltaster ab
+    a = blind()
+    raw(bus, [0x00, 0x2D, D], 0.1)
+    c("Tuer zu: Zentraltaster ab faehrt", a == MOT, h(a))
     door_reset()
     raw(bus, [0x00, 0x27, D], 0.1)
     raw(bus, [0x00, 0x17, D], 0.1)        # Flanke: Tuer zu

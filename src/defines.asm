@@ -40,7 +40,7 @@ DEFINES         ;{
 ; mode 7 - unused: ends the table evaluation
 ; mode 8 - 5 retriggerable timer
 ; mode 9 - 5 blinker
-; mode a - 1 nop
+; mode a - 5 door lock for a blind
 ; mode b - 1 nop
 ; mode c - 1 nop
 ; mode d - 6 awning (output1: on/off output2: open/close)
@@ -118,6 +118,6 @@ DEFINES         ;{
 #define CMDO        0xA0 ;| 0xAY  | ID    |       |       |  ok  | read output Y on device ID
 #define CMDI        0xB0 ;| 0xBY  | ID    |       |       |  ok  | read input Y on device ID
 
-                         ; TODO ### blind down inhibit (single)
+                         ; blind down inhibit: door lock, mode a
                          ; TODO ### window open inhibit (single)
 ;}
