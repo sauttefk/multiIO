@@ -114,8 +114,8 @@ def load_image(path):
 
 
 # Eintragslaengen je Modus wie numParameter in src/dispatch.asm; 0 = ungueltig
-LEN_NOPRESC = [0, 4, 2, 2, 4, 4, 4, 0, 5, 6, 5, 0, 0, 6, 6, 6]
-LEN_PRESC = [0, 4, 2, 2, 5, 5, 5, 0, 5, 6, 5, 0, 0, 6, 6, 6]
+LEN_NOPRESC = [0, 4, 2, 2, 4, 4, 4, 0, 5, 6, 6, 0, 0, 6, 6, 6]
+LEN_PRESC = [0, 4, 2, 2, 5, 5, 5, 0, 5, 6, 6, 0, 0, 6, 6, 6]
 
 
 def check_table(img):

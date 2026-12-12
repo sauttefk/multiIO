@@ -374,6 +374,17 @@ def run(bus, c, quick=False):
     a = blind()
     raw(bus, [0x00, 0x2D, D], 0.1)
     c("Tuer offen: Zentraltaster ab ignoriert", a == 0, h(a))
+    raw(bus, [0x00, 0x1D, 0x4C], 0.5)     # zweiter Zentraltaster (0x4c) ab
+    a = blind()
+    raw(bus, [0x00, 0x2D, 0x4C], 0.1)
+    c("Tuer offen: zweiter Zentraltaster ab ignoriert", a == 0, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x21, 0x4C], 0.1)     # Eingang 1 von 0x4c passt auf High-Nibble/Byte 6 des
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)     # Sperreintrags: darf nicht als Tuerflanke zaehlen
+    a = blind()
+    c("Flanke des zweiten Zentraltaster-Moduls ist keine Tuerflanke", a == MOT, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x27, D], 0.1)        # Tuer wieder auf
     raw(bus, [0x00, 0x1C, D], 0.5)        # Zentraltaster auf gedrueckt
     a = blind()
     raw(bus, [0x00, 0x2C, D], 0.1)

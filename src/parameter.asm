@@ -30,12 +30,12 @@ actionbase      equ     $-PARAMBASE
 ; mode 7 - 0/0 unused: ends the table
 ; mode 8 - 5/5 retriggerable timer
 ; mode 9 - 6/6 blinker (delay: frequency and duty cycle, input bit 4: inverted)
-; mode a - 5/5 door lock for a blind: output as the blind's entry, input = door
+; mode a - 6/6 door lock for a blind: output as the blind's entry, input = door
 ;              input (bit 4: input active means door closed), device1 = door
-;              module, byte 5 = device of central keys (0: none). While the door
-;              is open, bus commands "down" (global 7F with blinds bit, single
-;              6Y) are ignored, and so are down keys of that device. Other keys
-;              and every "up" work.
+;              module, bytes 5 and 6 = devices of central keys (0: none). While
+;              the door is open, bus commands "down" (global 7F with blinds bit,
+;              single 6Y) are ignored, and so are down keys of those devices.
+;              Other keys and every "up" work.
 ; mode b - 0/0 unused: ends the table
 ; mode c - 0/0 unused: ends the table
 ; mode d - 6/6 awning (output1: on/off output2: open/close)
@@ -508,9 +508,9 @@ actionbase      equ     $-PARAMBASE
     de  0x5e,0xfe,0xed,0x02,0x81,0x02   ; J Wohnen NW - Treppe EG West C/D
     de  0x5e,0xfe,0x76,0x09,0x81,0x09   ; J Wohnen NW - Eltern Bett NO G/H
     de  0x5e,0xfe,0x0e,0x0e,0x81,0xf0   ; J Wohnen NW - Wind auf
-;   de  0x0a,0xba,0x10,0x07,0x09        ; Türsperre J Wohnen SO - Wohnen Fenster Süd (I07.0, aktiv = zu)
+;   de  0x0a,0xba,0x10,0x07,0x09,0x02   ; Türsperre J Wohnen SO - Wohnen Fenster Süd (I07.0, aktiv = zu)
 ;                                       ; aus: Kontakt I07.0 meldet seit 2026-11-07 nichts (Test 2026-12-12)
-    de  0x0a,0x98,0x17,0x04,0x09        ; Türsperre J Essen NW - Essen Fenster (I04.7, aktiv = zu), Zentraltaster 0x09
+    de  0x0a,0x98,0x17,0x04,0x09,0x02   ; Türsperre J Essen NW - Essen Fenster (I04.7, aktiv = zu), Zentraltaster 0x09, 0x02
  endif
 
 
@@ -559,7 +559,7 @@ actionbase      equ     $-PARAMBASE
     de  0x5e,0xfe,0x54,0x0a,0x81,0x0a   ; J Kinderbad - Kinderbad Tür E/F
     de  0x5e,0xfe,0x76,0x09,0x81,0x09   ; J Kinderbad - Eltern Bett NO GH
     de  0x5e,0xfe,0x0e,0x0e,0x81,0xf0   ; J Kinderbad - Wind auf
-    de  0x0a,0x54,0x11,0x07,0x09        ; Türsperre J Wohnen Nord - Wohnen Fenster Nord (I07.1, aktiv = zu), Zentraltaster 0x09
+    de  0x0a,0x54,0x11,0x07,0x09,0x02   ; Türsperre J Wohnen Nord - Wohnen Fenster Nord (I07.1, aktiv = zu), Zentraltaster 0x09, 0x02
 
  endif
 
@@ -867,7 +867,8 @@ endif
 ;   de  0x49,0x0f,0x0f,0x4f,0x01,0x0d
     de  0x5d,0xfe,0xef,0x4f,0x81,0x4f   ; J Sonnensegel - Esszimmer P/O
     de  0x5e,0x98,0xdc,0x4d,0x81,0x4d   ; central key for blind 8/9: input c up / d down of 0x4d
-    de  0x0a,0x98,0x17,0x4d,0x4d        ; door lock: blind 8/9 stays up while input 7
+    de  0x5e,0x98,0xdc,0x4c,0x81,0x4c   ; second central key: input c up / d down of 0x4c
+    de  0x0a,0x98,0x17,0x4d,0x4d,0x4c   ; door lock: blind 8/9 stays up while input 7
                                         ; of 0x4d (bench: host only) is inactive (active = closed, as in the house)
  endif
 
