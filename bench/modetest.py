@@ -150,6 +150,7 @@ class Bus:
                 return body[len(frame):want]
             if i == tries - 1:
                 raise RuntimeError("Echo fehlt oder verfälscht: %s" % rx.hex(" "))
+            print("  (Wiederholung von %s, Echo: %s)" % (frame.hex(" "), rx[:12].hex(" ")))
             time.sleep(0.01 + 0.01 * i)
 
     def outputs(self, dev):

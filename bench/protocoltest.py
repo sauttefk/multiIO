@@ -58,6 +58,7 @@ def raw(bus, data, seconds=0.3, tries=3, crc=True):
             return rx[len(data):]
         if i == tries - 1:
             raise RuntimeError("Echo fehlt oder verfälscht: %s" % rx.hex(" "))
+        print("  (Wiederholung von %s, Echo: %s)" % (data.hex(" "), rx[:12].hex(" ")))
         time.sleep(0.01 + 0.01 * i)
 
 
@@ -339,10 +340,15 @@ def run(bus, c, quick=False):
             i = bad[0]
             info += "; ab Byte %d (%.2f s): %s" % (i, i * 10 / 38400, rx[max(0, i - 2):i + 10].hex(" "))
         c("Bus belegt: kein Modul sendet dazwischen (Echo unverändert)", rx == jam, info)
-        after = extra + listen(bus, 0.5, keep_status=True)
-        strip_status(after, bus.status)
+        strip_status(extra, bus.status)
+        listen(bus, 0.5)                    # Statusframes einzeln mit Empfangszeit
         late = sorted(set(s[1] for s in bus.status))
         c("nach Belegung: beide senden ihren Status nach", late == sorted((A, B)),
+          " ".join("%02x@%.0fms" % (s[1], (s[0] - t_end) * 1000) for s in bus.status))
+        order = [s[1] for s in bus.status]
+        ts = [s[0] for s in bus.status]
+        c("nach Belegung: nacheinander nach ID (0x4e, dann 0x4f), je einmal",
+          order == [B, A] and ts[1] - ts[0] > 0.08,
           " ".join("%02x@%.0fms" % (s[1], (s[0] - t_end) * 1000) for s in bus.status))
 
     # 15. Türsperre (0x4f: Jalousie 8/9, Tür = Eingang 7 von 0x4d, nur vom Host gespielt;
