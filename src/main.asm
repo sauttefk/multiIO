@@ -39,19 +39,19 @@ main
                 clrf    STATUS          ; ensure we are at bank0
                 clrf    INTCON          ; ensure int reg is clear
                 clrf    PIR1            ; clear peripheral irqs
-                clrf    PIR2            ; dito
+                clrf    PIR2            ; ditto
 
                 ; make sure all individual irqs are disabled
                 movlw   PIE1            ; get address for peripheral irq enable
-                movwf   FSR             ; setup fsr
+                movwf   FSR             ; set up FSR
                 clrf    INDF            ; and clear irq enable flags
 
                 movlw   PIE2            ; get address for second peripheral irq enable
-                movwf   FSR             ; setup fsr
+                movwf   FSR             ; set up FSR
                 clrf    INDF            ; and clear irq enable flags
 
                 banksel OSCCON
-                movlw   0x71            ; speedup to 8 MHz
+                movlw   0x71            ; speed up to 8 MHz
                 movwf   OSCCON
 
 #if baudrate == .115200
@@ -308,7 +308,7 @@ mainLoop1       ;{
                 bnz     txPending
                 tstf    msgPhase
                 bnz     genScan
-                tstf    msgNum          ; check if there are messages in the ringbuffer queue
+                tstf    msgNum          ; check if there are messages in the ring buffer queue
                 bz      statCheck       ; queue is empty
 
                 movfw   msgGetPtr       ; positive edges: input & edge
@@ -335,7 +335,7 @@ genScan         incf    msgID,F
                 bz      genPhaseEnd     ; all 16 bits checked
                 rrf     msgHi,F
                 rrf     msgLo,F
-                bnc     genScan         ; no change in this bit continue with next
+                bnc     genScan         ; no change in this bit: continue with the next
 
                 movfw   msgID           ; found one: make it the pending frame
                 btfss   msgPhase,1
@@ -380,7 +380,7 @@ genNext         clrf    msgPhase        ; queue entry done
                 movlw   (MSGBUFSIZE)-1  ; MSGBUFSIZE must be a power of 2
                 andwf   msgGetPtr,F     ; mask read pointer to get easy wrap around
                 movlw   -0x04
-                addwf   msgNum,F        ; decrement number of bytes in ringbuffer
+                addwf   msgNum,F        ; decrement number of bytes in ring buffer
                 goto    mainLoop2
 
 txPending       btfsc   txFrame,7

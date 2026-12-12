@@ -13,11 +13,11 @@ eeWrite ;{
 eeWrite_1:      btfsc   EECON1,WR       ; wait for last write to complete
                 goto    eeWrite_1
                 bcf     STATUS,RP0      ; select bank 2
-                movwf   EEADR           ; setup address
+                movwf   EEADR           ; set up address
                 banksel eeByte
                 movfw   eeByte          ; get byte
                 banksel EEDATA
-                movwf   EEDATA          ; setup byte to write
+                movwf   EEDATA          ; set up byte to write
                 bsf     STATUS,RP0      ; select bank 3
                 bcf     EECON1,EEPGD    ; set to data eeprom
                 bsf     EECON1,WREN     ; enable writes

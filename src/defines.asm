@@ -44,7 +44,7 @@ DEFINES         ;{
 ; mode b - 1 nop
 ; mode c - 1 nop
 ; mode d - 6 awning (output1: on/off output2: open/close)
-; mode e - 6 blind (output1: on/off output2: up/down
+; mode e - 6 blind (output1: on/off output2: up/down)
 ; mode f - 6 window (output1: up output2: down)
 
 ; prescale+mode | output | input | device1 | delay(opt) | device2

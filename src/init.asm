@@ -253,7 +253,7 @@ clearRam        ;{
                 bcf     STATUS,IRP      ; select bank0/1 ( with indirect addressing )
                 movlw   0x20            ; start ram bank0
                 movwf   FSR
-clearBank0      clrf    INDF            ; Clear a register pointed to be FSR
+clearBank0      clrf    INDF            ; Clear a register pointed to by FSR
                 incf    FSR,F
                 movlw   0x80            ; Test if at top of memory bank0
                 subwf   FSR,W
@@ -261,7 +261,7 @@ clearBank0      clrf    INDF            ; Clear a register pointed to be FSR
 
                 movlw   0xa0            ; start ram bank1
                 movwf   FSR
-clearBank1      clrf    INDF            ; Clear a register pointed to be FSR
+clearBank1      clrf    INDF            ; Clear a register pointed to by FSR
                 incf    FSR,F
                 movlw   0xf0            ; Test if at top of memory bank1
                 subwf   FSR,W
@@ -273,7 +273,7 @@ clearRam2       bcf     STATUS,RP0
 
                 movlw   0x20            ; start ram bank2
                 movwf   FSR
-clearBank2      clrf    INDF            ; Clear a register pointed to be FSR
+clearBank2      clrf    INDF            ; Clear a register pointed to by FSR
                 incf    FSR,F
                 movlw   0x70            ; Test if at top of memory bank2
                 subwf   FSR,W
@@ -281,7 +281,7 @@ clearBank2      clrf    INDF            ; Clear a register pointed to be FSR
 
                 movlw   0xa0            ; start ram bank3
                 movwf   FSR
-clearBank3      clrf    INDF            ; Clear a register pointed to be FSR
+clearBank3      clrf    INDF            ; Clear a register pointed to by FSR
                 incf    FSR,F
                 movlw   0xf0            ; Test if at top of memory bank3
                 subwf   FSR,W
@@ -296,11 +296,11 @@ clearBank3      clrf    INDF            ; Clear a register pointed to be FSR
 initUart        ;{
 ;  INIT_UART - Initialises UART
 ;  enables receiver and transmitter
-; make sure pins are setup before calling this routine
+; make sure pins are set up before calling this routine
 ; TRISC:6 and TRISC:7 must be set ( as for OUTPUT, but operates as input/OUTPUT )
-; furthermore its advised that interrupts are disabled during this routine
+; furthermore it is advised that interrupts are disabled during this routine
 
-                ; setup baudrate
+                ; set up baudrate
                 movlw   CALC_HIGH_BAUD(baudrate)        ; get baudrate
                 banksel SPBRG
                 movwf   SPBRG
@@ -332,7 +332,7 @@ initUart        ;{
                 return  ;}
 
 initTimer0      ;{
-;  initTimer0 - Initialises Timer1 module
+;  initTimer0 - Initialises Timer0 module
                 clrwdt
                 banksel OPTION_REG
                 movlw   b'11010000'     ; 1:2 prescale
@@ -343,7 +343,7 @@ initTimer1      ;{
 ;  initTimer1 - Initialises Timer1 module
                 banksel T1CON
                 movlw   T1CON           ; get address for timer1 control reg
-                movwf   FSR             ; setup fsr
+                movwf   FSR             ; set up FSR
                 movlw   b'00110000'     ; 1:8 prescale, 100mS rollover
                 movwf   INDF            ; initialize Timer1
 
@@ -356,7 +356,7 @@ initTimer1      ;{
 
                 ; enable TIMER1 interrupt
                 movlw   PIE1            ; get address for peripheral irqs
-                movwf   FSR             ; setup fsr
+                movwf   FSR             ; set up FSR
                 bsf     INDF,TMR1IE     ; enable TIMER1 irq
                 bsf     INTCON,PEIE     ; and peripheral irq must also be enabled
                 return  ;}

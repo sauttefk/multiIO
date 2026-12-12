@@ -86,7 +86,7 @@ fToggleS2       btfss   rxInput,4       ; check for pressed key (positive edge)
                 bz      fToggleS3       ; no timer mode
 
                 incf    paramPtr2,w
-                pcall   genDelay        ; set delay after which we turn of the output
+                pcall   genDelay        ; set delay after which we turn off the output
 
 fToggleS3       movfw   funcOutBits
                 pcall   genBitmask
@@ -783,8 +783,8 @@ fBlindS00k      movlw   0x05            ; next state S05 (direction set)
                 movwf   INDF
                 swapf   funcOutBits,w   ; generate bitmask for up/down (upper nibble)
                 pcall   genBitmask
-                btfsc   funcUber,5      ; test if second input key (up) matched
-                goto    fBlindS00a      ; no, we move down
+                btfsc   funcUber,5      ; second input key (down) matched?
+                goto    fBlindS00a      ; yes: we move down
                 outputOff               ; switch up/down off (up)
                 goto    fBlindWait
 fBlindS00a      outputOn                ; switch up/down on (down)

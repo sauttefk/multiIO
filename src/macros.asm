@@ -38,7 +38,7 @@ setpclath3      macro   PCLATH_3    ;{
 
 tabj        macro
 ;{
-;   TABLE_JUMP Calculates an eventual table boundary crossing
+;   TABLE_JUMP Calculates a possible table boundary crossing
 ;   sets up the PCLATH register correctly
 ;   Offset must be in w-reg, offset 0 jumps to the next instr.
                 movwf   tabTemp         ; save wanted offset
@@ -54,7 +54,7 @@ tabj        macro
 
 itabj           macro
 ;{
-;   TABLE_JUMP Calculates an eventual table boundary crossing
+;   TABLE_JUMP Calculates a possible table boundary crossing
 ;   sets up the PCLATH register correctly
 ;   Offset must be in w-reg, offset 0 jumps to the next instr.
                 movwf   iTabTemp        ; save wanted offset

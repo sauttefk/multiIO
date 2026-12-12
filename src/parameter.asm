@@ -875,6 +875,6 @@ endif
     de  0x00                    ; termination
 
  if     ($ > 0x21ff )
-                error   "Action table is to long"
+                error   "Action table is too long"
  endif  ;}
 xy
