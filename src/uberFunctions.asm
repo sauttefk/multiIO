@@ -35,14 +35,12 @@ fPoll           ;{
                 xorwf   deviceID,w      ; our deviceID
                 bnz     parseRxE        ; no
 
-                movlw   STARTBYTE       ; startByte
-                pcall   putTx
+                pcall   putStart
                 movlw   CMDACK          ; send ACK
                 pcall   putTx
                 movfw   deviceID        ; our deviceID
                 pcall   putTx
-
-                goto    parseRxE
+                goto    txEndE
                 ;}
 
 fOff            ;{
@@ -134,8 +132,7 @@ fRdTime         ;{
                 xorwf   deviceID,w      ; only this device
                 bnz     parseRxE        ; not us
 
-                movlw   STARTBYTE       ; startByte
-                pcall   putTx
+                pcall   putStart
                 movlw   CMDTGACK        ; send ACK
                 pcall   putTx
                 movfw   deviceID        ; send Device ID
@@ -167,25 +164,24 @@ fRdTime         ;{
                 banksel cfgBuf
                 movfw   cfgBuf+4
                 pcall   putTx
-
-                goto    parseRxE
+                goto    txEndE
                 ;}
 
 fWrTime         ;{
 ; CMDTSET is ignored: `time` is a free-running ms counter that holds the
 ; absolute deadlines of all running functions. Moving it would stretch or
-; cut short running motor times. The 5 time bytes are skipped.
-                movlw   0x05
-                movwf   skipRxCnt       ; 5 bytes to skip
+; cut short running motor times. The 5 time bytes and the crc are skipped.
+                movlw   0x06
+                movwf   skipRxCnt       ; 5 bytes and crc to skip
                 goto    parseRxE
                 ;}
 
 fRdConfig       ;{
-; 00 0C ID blk -> 00 0D ID blk d0..d15 crc
+; 00 0C ID blk crc -> 00 0D ID blk d0..d15 crc
                 movfw   rxByte2
                 xorwf   deviceID,w      ; only this device
                 bz      fRdConfig1
-                movlw   0x01            ; not us: skip block number
+                movlw   0x02            ; not us: skip block number and crc
                 movwf   skipRxCnt
                 goto    parseRxE
 
@@ -193,38 +189,32 @@ fRdConfig1      pcall   getRxTO         ; block number
                 bc      parseRxE        ; timeout
                 andlw   0x0f
                 movwf   cfgBlk
+                pcall   rxCheck
+                bc      parseRxE        ; broken or corrupted
                 ;}
 
 sendCfgBlk      ;{
 ; send eeprom block cfgBlk: 00 0D ID blk d0..d15 crc
-                movlw   STARTBYTE
-                pcall   putTx
+                pcall   putStart        ; the frame crc is the block crc
                 movlw   CMDCGACK
                 pcall   putTx
-                clrf    crc
                 movfw   deviceID
-                pcall   putCrc
+                pcall   putTx
                 movfw   cfgBlk
-                pcall   putCrc
+                pcall   putTx
                 swapf   cfgBlk,w        ; eeprom address = blk * 16
                 movwf   cfgRxCnt
 sendCfgBlk1     movfw   cfgRxCnt
                 longcall eeRead
-                banksel crc
-                pcall   putCrc
+                banksel cfgRxCnt
+                pcall   putTx
                 incf    cfgRxCnt,f
                 movfw   cfgRxCnt
                 andlw   0x0f
                 bnz     sendCfgBlk1
-                movfw   crc
-                pcall   putTx
+txEndE          pcall   putEnd          ; end of an answer: frame crc
                 goto    parseRxE
 
-putCrc          movwf   temp2           ; send W and add it to crc (bank 0 selected)
-                pcall   putTx
-                movfw   temp2
-                longcall CRC8
-                return
                 ;}
 
 fWrConfig       ;{
@@ -244,17 +234,11 @@ fWrConfig       ;{
 
 fWrConfig1      pcall   getRxTO         ; block number
                 bc      parseRxE        ; timeout
-                movwf   cfgBlk
-                clrf    crc
-                movfw   deviceID
-                longcall CRC8
-                movfw   cfgBlk
-                longcall CRC8
+                movwf   cfgBlk          ; the frame crc runs over CMD, ID, blk, data
                 clrf    cfgRxCnt
 fWrConfig2      pcall   getRxTO         ; 16 data bytes into cfgBuf
                 bc      parseRxE
                 movwf   temp2
-                longcall CRC8
                 movfw   cfgRxCnt
                 addlw   low(cfgBuf)
                 movwf   FSR
@@ -266,7 +250,7 @@ fWrConfig2      pcall   getRxTO         ; 16 data bytes into cfgBuf
                 goto    fWrConfig2
                 pcall   getRxTO         ; crc
                 bc      parseRxE
-                xorwf   crc,w
+                tstf    crc             ; 0 over the whole frame
                 bnz     fWrConfig5      ; crc mismatch: write nothing
                 movfw   cfgBlk
                 andlw   0xf0
@@ -319,6 +303,28 @@ fWrConfig5      movlw   0x0f
                 goto    sendCfgBlk
                 ;}
 
+fStatus         ;{
+; status frame 00 30 ID inLo inHi outLo outHi crc: with a good crc, ours
+; confirms a send and the inputs update the door locks watching device ID
+                pcall   getRxTO
+                bc      parseRxE        ; frame broken off
+                banksel doorInLo
+                movwf   doorInLo
+                pcall   getRxTO
+                bc      parseRxE
+                banksel doorInHi
+                movwf   doorInHi
+                pcall   getRxTO         ; outLo
+                bc      parseRxE
+                pcall   getRxTO         ; outHi
+                bc      parseRxE
+                pcall   rxCheck
+                bc      parseRxE        ; corrupted: no confirm, door state kept
+                pcall   txConfirm
+                longcall doorStatus
+                goto    parseRxE
+                ;}
+
 getRxTO         ;{
 ; wait for the next received byte, give up after RXTIMEOUT without one
 ; out: W = byte and C clear, or C set on timeout; bank 0 selected
@@ -328,7 +334,19 @@ getRxTO         ;{
                 subwf   rxIdle,w        ; C set when rxIdle >= RXTIMEOUT
                 bnc     getRxTO
                 return
-getRxTO1        clrc
+getRxTO1        movwf   temp5           ; every payload byte goes into the frame crc
+                banksel crc
+                pcall   CRC8
+                movfw   temp5
+                clrc
+                return
+
+rxCheck         pcall   getRxTO         ; read the frame crc: C set when it is
+                skpnc                   ; missing (timeout) or wrong
+                return
+                tstf    crc             ; over the whole frame the crc is 0
+                skpz
+                setc
                 return
                 ;}
 
@@ -368,13 +386,17 @@ fWrOutputs1     pcall   getRxTO
                 movwf   temp2
                 pcall   getRxTO
                 bc      parseRxE
+                movwf   temp3
+                pcall   rxCheck
+                bc      parseRxE        ; corrupted: leave outputs unchanged
+                movfw   temp3
                 movwf   outputHi
                 movfw   temp2
                 movwf   outputLo
                 goto    parseRxE
 
-fWrOutputs3     movlw   0x02
-                movwf   skipRxCnt       ; not us: skip the 2 output bytes
+fWrOutputs3     movlw   0x03
+                movwf   skipRxCnt       ; not us: skip the 2 output bytes and crc
                 goto    parseRxE
                 ;}
 
@@ -383,8 +405,7 @@ fRdInput        ;{
                 xorwf   deviceID,w      ; only this device
                 bnz     parseRxE        ; not us
 
-                movlw   STARTBYTE       ; startByte
-                pcall   putTx
+                pcall   putStart
                 movlw   CMDIOANS        ; send answer
                 pcall   putTx
                 movfw   deviceID        ; send Device ID
@@ -406,13 +427,13 @@ fRdInput        ;{
                 pcall   putTx
                 clrw
                 pcall   putTx
-                goto    parseRxE
+                goto    txEndE
 
 fRdInput1       movlw   0xff
                 pcall   putTx
                 movlw   0xff
                 pcall   putTx
-                goto    parseRxE
+                goto    txEndE
                 ;}
 
 fRdInputs       ;{
@@ -420,8 +441,7 @@ fRdInputs       ;{
                 xorwf   deviceID,w      ; only this device
                 bnz     parseRxE        ; not us
 
-                movlw   STARTBYTE       ; startByte
-                pcall   putTx
+                pcall   putStart
                 movlw   CMDIOANS        ; send answer
                 pcall   putTx
                 movfw   deviceID        ; send Device ID
@@ -430,8 +450,7 @@ fRdInputs       ;{
                 pcall   putTx
                 movfw   iInputHi        ; send Hi Input
                 pcall   putTx
-
-                goto    parseRxE
+                goto    txEndE
                 ;}
 
 fRdOutput       ;{
@@ -439,8 +458,7 @@ fRdOutput       ;{
                 xorwf   deviceID,w      ; only this device
                 bnz     parseRxE        ; not us
 
-                movlw   STARTBYTE       ; startByte
-                pcall   putTx
+                pcall   putStart
                 movlw   CMDIOANS        ; send answer
                 pcall   putTx
                 movfw   deviceID        ; send Device ID
@@ -462,13 +480,13 @@ fRdOutput       ;{
                 pcall   putTx
                 clrw
                 pcall   putTx
-                goto    parseRxE
+                goto    txEndE
 
 fRdOutput1      movlw   0xff
                 pcall   putTx
                 movlw   0xff
                 pcall   putTx
-                goto    parseRxE
+                goto    txEndE
                 ;}
 
 fRdOutputs      ;{
@@ -476,8 +494,7 @@ fRdOutputs      ;{
                 xorwf   deviceID,w      ; only this device
                 bnz     parseRxE        ; not us
 
-                movlw   STARTBYTE       ; startByte
-                pcall   putTx
+                pcall   putStart
                 movlw   CMDIOANS        ; send answer
                 pcall   putTx
                 movfw   deviceID        ; send Device ID
@@ -486,6 +503,5 @@ fRdOutputs      ;{
                 pcall   putTx
                 movfw   outputHi        ; send Hi Output
                 pcall   putTx
-
-                goto    parseRxE
+                goto    txEndE
                 ;}

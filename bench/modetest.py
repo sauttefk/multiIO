@@ -43,28 +43,118 @@ def check_host_temp(limit=TEMP_ABORT_C):
     return t
 
 
+STATUS_IDS = (DEV_A, DEV_B)   # Module, deren Statusframes (00 30 ID in in out out crc) gefiltert werden
+STATUS_LEN = 8
+
+
+def crc8(data, c=0):
+    """CRC8 Dallas/Maxim (Polynom 0x31, reflektiert), Startwert 0."""
+    for b in data:
+        c ^= b
+        for _ in range(8):
+            c = (c >> 1) ^ 0x8C if c & 1 else c >> 1
+    return c
+
+
+def fr(data):
+    """Frame mit CRC: 00 CMD ... crc, crc ueber alle Bytes ab CMD (fuehrende 00 nicht)."""
+    data = bytes(data)
+    i = 0
+    while i < len(data) and data[i] == 0:
+        i += 1
+    return data + bytes([crc8(data[i:])])
+
+
+def strip_status(rx, sink=None):
+    """Vollstaendige Statusframes der Bench-Module aus einem Bytestrom entfernen."""
+    out, i = bytearray(), 0
+    while i < len(rx):
+        if (rx[i:i + 2] == b"\x00\x30" and i + 2 < len(rx) and rx[i + 2] in STATUS_IDS
+                and i + STATUS_LEN <= len(rx)):
+            if sink is not None:
+                f = rx[i:i + STATUS_LEN]
+                sink.append((time.time(), f[2], f[3] | f[4] << 8, f[5] | f[6] << 8))
+            i += STATUS_LEN
+            continue
+        out.append(rx[i])
+        i += 1
+    return bytes(out)
+
+
+def strip_stream(buf, sink=None):
+    """Wie strip_status, aber fuer einen laufenden Strom: (Bytes ohne Statusframes,
+    Rest). Der Rest ist ein am Ende angefangener Statusframe, der noch fehlt."""
+    out, i = bytearray(), 0
+    while i < len(buf):
+        f = buf[i:i + STATUS_LEN]
+        if f[0] == 0 and (len(f) < 2 or f[1] == 0x30) and (len(f) < 3 or f[2] in STATUS_IDS):
+            if len(f) < STATUS_LEN:
+                return bytes(out), bytes(buf[i:])
+            if sink is not None:
+                sink.append((time.time(), f[2], f[3] | f[4] << 8, f[5] | f[6] << 8))
+            i += STATUS_LEN
+            continue
+        out.append(buf[i])
+        i += 1
+    return bytes(out), b""
+
+
+def status_pending(rx):
+    """True, wenn rx mit einem angefangenen Statusframe (mindestens 00 30 ID) endet.
+    Kuerzere Reste (00, 00 30) zaehlen nicht: Antworten enden oft auf 00."""
+    for i in range(max(0, len(rx) - STATUS_LEN + 1), len(rx) - 2):
+        if rx[i:i + 2] == b"\x00\x30" and rx[i + 2] in STATUS_IDS:
+            return True
+    return False
+
+
 class Bus:
     def __init__(self, port):
         self.s = serial.Serial(port, 38400, timeout=0.01)
+        try:
+            self.s.set_low_latency_mode(True)   # FTDI: 1 ms statt 16 ms USB-Latenz
+        except (AttributeError, ValueError, OSError):
+            pass
+        self.status = []        # (Zeit, ID, Eingaenge, Ausgaenge) mitgelesener Statusframes
 
-    def xfer(self, frame, answer=0, timeout=0.15):
-        """Frame senden, eigenes Echo pruefen, bis zu `answer` Antwortbytes lesen."""
-        frame = bytes(frame)
-        self.s.reset_input_buffer()
-        self.s.write(frame)
-        self.s.flush()
-        want = len(frame) + answer
-        rx = b""
-        end = time.time() + timeout
-        while time.time() < end and len(rx) < want:
-            rx += self.s.read(want - len(rx))
-        if rx[:len(frame)] != frame:
-            raise RuntimeError("Echo fehlt oder verfaelscht: %s" % rx.hex(" "))
-        return rx[len(frame):]
+    def quiet(self, gap=0.015, maxwait=0.3):
+        """Carrier Sense des Hosts: warten, bis `gap` s nichts empfangen wurde."""
+        self.s.timeout = gap
+        rx, end = b"", time.time() + maxwait
+        while time.time() < end:
+            d = self.s.read(64)
+            if not d:
+                break
+            rx += d
+        self.s.timeout = 0.01
+        strip_status(rx, self.status)
+
+    def xfer(self, frame, answer=0, timeout=0.15, tries=3, crc=True):
+        """Frame senden (mit angehaengter CRC, ausser crc=False), eigenes Echo pruefen,
+        bis zu `answer` Antwortbytes lesen (Antwort-CRC eingeschlossen).
+        Statusframes werden herausgefiltert; bei gestoertem Echo (Kollision) neu senden."""
+        frame = fr(frame) if crc else bytes(frame)
+        for i in range(tries):
+            self.quiet()
+            self.s.write(frame)
+            self.s.flush()
+            want = len(frame) + answer
+            rx, end = b"", time.time() + timeout
+            while time.time() < end:
+                rx += self.s.read(64)
+                body = strip_status(rx)
+                if len(body) >= want and not status_pending(rx):
+                    break
+            body = strip_status(rx, self.status)
+            if body[:len(frame)] == frame:
+                return body[len(frame):want]
+            if i == tries - 1:
+                raise RuntimeError("Echo fehlt oder verfaelscht: %s" % rx.hex(" "))
+            time.sleep(0.01 + 0.01 * i)
 
     def outputs(self, dev):
-        r = self.xfer([0x00, 0x07, dev], answer=5)
-        if len(r) == 5 and r[:3] == bytes([0x00, 0x08, dev]):
+        r = self.xfer([0x00, 0x07, dev], answer=6)
+        if len(r) == 6 and r == fr(r[:5]) and r[:3] == bytes([0x00, 0x08, dev]):
             return r[3] | (r[4] << 8)
         return None
 

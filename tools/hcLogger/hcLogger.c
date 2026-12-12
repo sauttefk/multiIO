@@ -67,10 +67,44 @@ MUST DEFINE ONE OF "HAVE_TERMIOS" or "HAVE_TERMIO"
  *             status frames 00 30 ID inLo inHi outLo outHi (sent every 10 s
  *             and on change; logged only when they differ from the last one
  *             of that device).
+ * -DPROTO_CRC: firmware with a crc byte at the end of every frame (CRC8
+ *             Dallas/Maxim over CMD..last byte; implies PROTO_V2). For 0D/0E
+ *             the block crc is that crc, so they stay 21 bytes. Frames with
+ *             a wrong crc are logged as CRCERR and not evaluated.
  */
+#ifdef PROTO_CRC
+#ifndef PROTO_V2
+#define PROTO_V2
+#endif
+#endif
 #define FRAME_GAP_MS 50     // a silence this long drops an incomplete frame
 
+static int frame_len_base (unsigned char cmd);
+
 static int frame_len (unsigned char cmd) {
+#ifdef PROTO_CRC
+  if (cmd != 0x0D && cmd != 0x0E) {
+    return frame_len_base (cmd) + 1;
+  }
+#endif
+  return frame_len_base (cmd);
+}
+
+#ifdef PROTO_CRC
+static unsigned char crc8 (const unsigned char *p, int n) {
+  unsigned char c = 0;
+  int i;
+  while (n-- > 0) {
+    c ^= *p++;
+    for (i = 0; i < 8; i++) {
+      c = (c & 1) ? (c >> 1) ^ 0x8C : c >> 1;
+    }
+  }
+  return c;
+}
+#endif
+
+static int frame_len_base (unsigned char cmd) {
   switch (cmd) {
     case 0x05:              // write outputs:      00 05 ID lo hi
     case 0x08:              // read inputs answer: 00 08 ID lo hi
@@ -398,6 +432,14 @@ int main (int argc, char **argv) {
     strftime(datestr, 80, "%F %H:%M:%S", localtime(&ltime));
 
     char output[1000] = "";
+
+#ifdef PROTO_CRC
+    if (crc8 (buf + 1, len - 1) != 0) {   // over CMD..crc the result is 0
+      snprintf (output, sizeof (output), "%s: %d CRCERR D%02x C%02x", datestr, len, device, buf[1]);
+      log_line (logf, output);
+      continue;
+    }
+#endif
 
 #ifdef PROTO_V2
     if (buf[1] == 0x30) {   // status: only log a change

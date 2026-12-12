@@ -9,7 +9,8 @@ Der Logger liest nur; er sendet nie.
 | Bauen | Für |
 |---|---|
 | `gcc -O2 -Wall -DHAVE_TERMIOS -o hcLogger hcLogger.c` | Firmware, die jetzt im Haus läuft |
-| `gcc -O2 -Wall -DHAVE_TERMIOS -DPROTO_V2 -o hcLogger hcLogger.c` | neue Firmware (Konfigurationsblöcke, Statusframes) |
+| `gcc -O2 -Wall -DHAVE_TERMIOS -DPROTO_V2 -o hcLogger hcLogger.c` | Firmware `multimaster`/`terrassentuer` (Konfigurationsblöcke, Statusframes) |
+| `gcc -O2 -Wall -DHAVE_TERMIOS -DPROTO_CRC -o hcLogger hcLogger.c` | Firmware mit CRC in jedem Frame (Branch `crc`) |
 
 Behobene Fehler gegenüber dem Stand von 2018:
 - Die Framelänge wurde aus dem Kommandobyte des *vorigen* Frames bestimmt (das aktuelle
@@ -25,13 +26,19 @@ Mit `-DPROTO_V2` zusätzlich: `0C` 4 Byte, `0D`/`0E` 21 Byte, Statusframe `00 30
 4 Byte. Status wird nur protokolliert, wenn er sich je Gerät ändert:
 `STATUS D4f in=0000 out=000a`. Das Logformat aller anderen Zeilen ist unverändert.
 
+Mit `-DPROTO_CRC` (schließt V2 ein): jede Länge plus 1 CRC-Byte, außer `0D`/`0E` (21 Byte,
+ihr letztes Byte ist die Frame-CRC). Die Längenangabe im Log steigt entsprechend
+(`4 CMDPEDGE …` statt `3 CMDPEDGE …`). Frames mit falscher CRC erscheinen als
+`4 CRCERR D4f C13` (Gerät, Kommando) und werden nicht ausgewertet.
+
 ## Test
 
 ```sh
 mkdir -p /tmp/hclock
 gcc -O2 -DHAVE_TERMIOS -DLOCKPATH=\"/tmp/hclock\" -o /tmp/hc1 hcLogger.c
 gcc -O2 -DHAVE_TERMIOS -DLOCKPATH=\"/tmp/hclock\" -DPROTO_V2 -o /tmp/hc2 hcLogger.c
-python3 test_hclogger.py /tmp/hc1 /tmp/hc2
+gcc -O2 -DHAVE_TERMIOS -DLOCKPATH=\"/tmp/hclock\" -DPROTO_CRC -o /tmp/hc3 hcLogger.c
+python3 test_hclogger.py /tmp/hc1 /tmp/hc2 /tmp/hc3
 ```
 
 `-f` mit einer Datei oder FIFO statt eines tty spielt einen Bytestrom ab (für Tests).

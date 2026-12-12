@@ -57,6 +57,10 @@ msgNum:         1
 msgLo:          1
 msgHi:          1
 msgID:          1
+msgPhase:       1       ; 0 next queue entry, 1 positive edges, 2 negative edges
+txFrame:        1       ; pending event frame command, 0 none; bit 7: sent, echo awaited
+txTries:        1
+txWait:         1       ; silent ticks needed before sending
 
 cfgRxCnt:       1
 cfgBlk:         1
@@ -120,7 +124,18 @@ clone70_7f_2:   0x10
                 cblock  0x1a0
 functionRam2:   0x30
 cfgBuf:         0x10    ; block buffer for CMDCSET
+statNext:       1       ; time+1 (256 ms units) of the next periodic status frame
+statInLo:       1       ; inputs/outputs in the last status frame sent
+statInHi:       1
+statOutLo:      1
+statOutHi:      1
+doorInLo:       1       ; inputs of a status frame, for doorStatus
+doorInHi:       1
+txCrc:          1       ; crc of the frame being sent (putStart/putTx/putEnd)
                 endc
+                if txCrc > 0x1ef
+                    error "bank 3 ram overflow"
+                endif
 
                 cblock  0x1f0   ; clone of 0x1f0-0x1ff
 clone70_7f_3:   0x10

@@ -11,7 +11,8 @@ import argparse
 import sys
 import time
 
-from modetest import Bus, check_host_temp
+from modetest import Bus, check_host_temp, strip_status, strip_stream, fr, crc8
+import threading
 import config
 
 A, B = 0x4F, 0x4E
@@ -29,24 +30,35 @@ class Check:
         print("%-62s %s%s" % (label, "ok" if ok else "FEHLER", ("  " + detail) if detail else ""), flush=True)
 
 
-def listen(bus, seconds):
+def listen(bus, seconds, keep_status=False):
+    """Mithoeren; Statusframes landen mit Empfangszeit in bus.status, ausser keep_status."""
     end = time.time() + seconds
-    rx = b""
+    rx, out, pend = b"", b"", b""
     while time.time() < end:
-        rx += bus.s.read(64)
-    return rx
+        d = bus.s.read(64)
+        rx += d
+        if not keep_status and d:
+            o, pend = strip_stream(pend + d, bus.status)   # angefangenen Frame zurueckhalten
+            out += o
+    if keep_status:
+        return rx
+    return out + strip_status(pend, bus.status)
 
 
-def raw(bus, data, seconds=0.3):
-    """Bytes senden, Echo abziehen, alles Weitere zurueckgeben."""
-    data = bytes(data)
-    bus.s.reset_input_buffer()
-    bus.s.write(data)
-    bus.s.flush()
-    rx = listen(bus, seconds)
-    if rx[:len(data)] != data:
-        raise RuntimeError("Echo fehlt oder verfaelscht: %s" % rx.hex(" "))
-    return rx[len(data):]
+def raw(bus, data, seconds=0.3, tries=3, crc=True):
+    """Frame senden (CRC angehaengt, ausser crc=False: Bytes wie gegeben), Echo abziehen,
+    alles Weitere zurueckgeben (ohne Statusframes)."""
+    data = fr(data) if crc else bytes(data)
+    for i in range(tries):
+        bus.quiet()
+        bus.s.write(data)
+        bus.s.flush()
+        rx = listen(bus, seconds)
+        if rx[:len(data)] == data:
+            return rx[len(data):]
+        if i == tries - 1:
+            raise RuntimeError("Echo fehlt oder verfaelscht: %s" % rx.hex(" "))
+        time.sleep(0.01 + 0.01 * i)
 
 
 def h(v):
@@ -66,7 +78,7 @@ def trace(bus, dev, seconds, step=0.02):
 
 
 def alive(bus, dev):
-    return raw(bus, [0x00, 0x04, dev], 0.1) == bytes([0x00, 0x03, dev])
+    return raw(bus, [0x00, 0x04, dev], 0.1) == fr([0x00, 0x03, dev])
 
 
 def run(bus, c, quick=False):
@@ -76,13 +88,13 @@ def run(bus, c, quick=False):
     # 1. Zeit setzen fuer B: die 5 Zeitbytes duerfen A nicht als Kommando erreichen.
     #    Die Bytes 00 94 4f bedeuten fuer A "Ausgang 4 setzen".
     r0 = raw(bus, [0x00, 0x0A, B], 0.15)
-    t_before = int.from_bytes(r0[3:8], "little") if len(r0) == 8 else None
+    t_before = int.from_bytes(r0[3:8], "little") if len(r0) == 9 else None
     raw(bus, [0x00, 0x09, B, 0x00, 0x94, A, 0x00, 0x00])
     a = bus.outputs(A)
     c("Zeit setzen fuer 0x4e laesst 0x4f unberuehrt", a == 0, "A=%s" % h(a))
     r = raw(bus, [0x00, 0x0A, B], 0.15)
-    tb = int.from_bytes(r[3:8], "little") if len(r) == 8 else None
-    ok = (r[:3] == bytes([0x00, 0x0B, B]) and tb is not None and t_before is not None
+    tb = int.from_bytes(r[3:8], "little") if len(r) == 9 else None
+    ok = (r[:3] == bytes([0x00, 0x0B, B]) and r == fr(r[:8]) and tb is not None and t_before is not None
           and 0 <= tb - t_before < 2000)    # lief normal weiter, kein Sprung
     c("Zeit setzen wird ignoriert (laufende Zeiten bleiben gueltig)", ok, r.hex(" "))
     raw(bus, [0x00, 0x84, A], 0.05)     # aufraeumen, falls Ausgang 4 doch gesetzt wurde
@@ -92,23 +104,23 @@ def run(bus, c, quick=False):
     hits = 0
     for _ in range(5):
         raw(bus, [0x00, 0x04, 0x01], 0.1)  # Poll an nicht vorhandenes Geraet: rxByte1 = 04 bleibt stehen
-        hits += raw(bus, [0xAA, A], 0.1) != b""
+        hits += raw(bus, [0xAA, A], 0.1, crc=False) != b""
     c("Fremdbyte + ID loest keinen Poll aus (5 Versuche)", hits == 0, "%d Antworten" % hits)
 
     # 3. Doppeltes Startbyte: 00 00 04 4f muss als Poll erkannt werden.
     r = raw(bus, [0x00, 0x00, 0x04, A], 0.1)
-    c("doppeltes Startbyte wird toleriert", r == bytes([0x00, 0x03, A]), r.hex(" "))
+    c("doppeltes Startbyte wird toleriert", r == fr([0x00, 0x03, A]), r.hex(" "))
 
     # 4. Ein einzelner Antwortkopf ohne Nutzdaten (00 0D xx) darf die Module nur kurz
     #    (Timeout 50 ms) taub machen, nicht bis 18 weitere Bytes kommen.
-    raw(bus, [0x00, 0x0D, 0x01], 0.1)
+    raw(bus, [0x00, 0x0D, 0x01], 0.1, crc=False)
     c("Antwortkopf ohne Nutzdaten: Module hoeren nach 100 ms wieder", alive(bus, A) and alive(bus, B))
     #    Ebenso ein abgebrochener Kopf (00 04 ohne ID).
-    raw(bus, [0x00, 0x04], 0.1)
+    raw(bus, [0x00, 0x04], 0.1, crc=False)
     c("abgebrochener Kopf wird verworfen", alive(bus, A))
 
     #    Abgeschnittenes "Ausgaenge schreiben" (00 05 ID lo, hi fehlt) blockiert nichts.
-    raw(bus, [0x00, 0x05, B, 0xFF], 0.15)
+    raw(bus, [0x00, 0x05, B, 0xFF], 0.15, crc=False)
     b = bus.outputs(B)
     c("abgeschnittenes 00 05: 0x4e antwortet, Ausgaenge unveraendert", b == 0, "B=%s" % b)
     #    Gruppenbefehle (0x50-0x5E/0x70-0x7E) sind nicht implementiert und duerfen
@@ -142,16 +154,16 @@ def run(bus, c, quick=False):
     blk = 15
     old = img_b[blk * 16:blk * 16 + 16]
     probe = bytes([0x5A] * 16)
-    r = raw(bus, [0x00, 0x0E, B, blk] + list(probe) + [config.crc8(bytes([B, blk]) + probe)], 0.4)
+    r = raw(bus, [0x00, 0x0E, B, blk] + list(probe), 0.4)
     c("aktive Tabelle: Schreiben von Block 15 abgelehnt", len(r) == 21 and r[4:20] == old, r.hex(" "))
     act = bytearray(img_b[:16]); act[4] ^= 0xFF
-    r = raw(bus, [0x00, 0x0E, B, 0] + list(act) + [config.crc8(bytes([B, 0]) + act)], 0.4)
+    r = raw(bus, [0x00, 0x0E, B, 0] + list(act), 0.4)
     c("aktive Tabelle: Block 0 mit Byte 3 != 0 abgelehnt", len(r) == 21 and r[4:20] == img_b[:16], r.hex(" "))
     off = bytearray(img_b[:16]); off[3] = 0
     config.write_block(bus, B, 0, off)
     c("Block 0 mit Byte 3 = 0 schaltet die Tabelle ab", config.read_block(bus, B, 0)[3] == 0)
     evil = bytes([0x00, 0x04, A, 0x00, 0x13, A, 0x00, 0x94, A, 0x00, 0x23, A, 0x00, 0x04, A, 0x55])
-    r = raw(bus, [0x00, 0x0E, B, blk] + list(evil) + [config.crc8(bytes([B, blk]) + evil)], 0.4)
+    r = raw(bus, [0x00, 0x0E, B, blk] + list(evil), 0.4)
     c("Schreibblock: Antwort ist der gespeicherte Block", len(r) == 21 and r[4:20] == evil, r.hex(" "))
     a = bus.outputs(A)
     c("Nutzdaten mit Kommandofolgen loesen bei 0x4f nichts aus", a == 0, "A=%s" % a)
@@ -160,11 +172,12 @@ def run(bus, c, quick=False):
 
     # 7. Falsche CRC: nichts schreiben, Antwort zeigt den alten Inhalt.
     other = bytes(range(16))
-    r = raw(bus, [0x00, 0x0E, B, blk] + list(other) + [config.crc8(bytes([B, blk]) + other) ^ 0xFF], 0.4)
+    r = raw(bus, list(fr([0x00, 0x0E, B, blk] + list(other))[:-1]) + [crc8(bytes([0x0E, B, blk]) + other) ^ 0xFF],
+            0.4, crc=False)
     c("falsche CRC: Block bleibt unveraendert", len(r) == 21 and r[4:20] == evil, r.hex(" "))
 
     # 8. Abgebrochener Schreibframe: nichts schreiben, danach wieder ansprechbar.
-    raw(bus, [0x00, 0x0E, B, blk] + list(other[:7]), 0.15)
+    raw(bus, [0x00, 0x0E, B, blk] + list(other[:7]), 0.15, crc=False)
     c("abgebrochener Schreibframe: beide antworten", alive(bus, A) and alive(bus, B))
     c("abgebrochener Schreibframe: Block unveraendert", config.read_block(bus, B, blk) == evil)
 
@@ -280,6 +293,156 @@ def run(bus, c, quick=False):
         c("22,5 s nach Reset: Timer (20,5 s) aus", a == 0x0000, "A=%s" % h(a))
         raw(bus, [0x00, 0x01, 0xFF], 0.1)
         raw(bus, [0x00, 0x02, A], 0.8)    # gespeicherte Ausgaenge wieder 0
+
+    # 14. Statusframes 00 30 ID inLo inHi outLo outHi crc: bei Aenderung sofort, sonst alle 10 s.
+    bus.status.clear()
+    raw(bus, [0x00, 0x11, A], 0.3)          # Eingang 1: Zeit-Lichter 0x000A an
+    st = [s for s in bus.status if s[1] == A]
+    c("Status sofort nach Aenderung (Ausgaenge 000a)", any(s[3] == 0x000A for s in st),
+      " ".join("%04x" % s[3] for s in st))
+    raw(bus, [0x00, 0x01, 0xFF], 0.3)       # alles aus
+    st = [s for s in bus.status if s[1] == A]
+    c("Status sofort nach Ausschalten (Ausgaenge 0000)", bool(st) and st[-1][3] == 0, 
+      " ".join("%04x" % s[3] for s in st))
+    if not quick:
+        bus.status.clear()
+        listen(bus, 22)
+        for dev in (A, B):
+            ts = [s[0] for s in bus.status if s[1] == dev]
+            d = [b - a for a, b in zip(ts, ts[1:])]
+            c("0x%02x: Status alle 10 s (22 s mitgehoert)" % dev,
+              len(ts) >= 2 and all(9.4 < x < 10.6 for x in d),
+              " ".join("%.2f" % x for x in d) or "%d Frames" % len(ts))
+        ta = [s[0] for s in bus.status if s[1] == A]
+        tb = [s[0] for s in bus.status if s[1] == B]
+        gap = min((abs(a - b) for a in ta for b in tb), default=None)
+        c("Status von 0x4f und 0x4e zeitversetzt", gap is not None and gap > 0.05,
+          "kleinster Abstand %s s" % ("%.3f" % gap if gap is not None else "-"))
+
+        # Carrier Sense: solange der Bus belegt ist (11 s Dauerstrom 0xFF), sendet kein Modul;
+        # danach holen beide den faelligen Status nach.
+        bus.quiet()
+        jam = bytes([0xFF]) * int(38400 / 10 * 11)
+        bus.status.clear()
+        wr = threading.Thread(target=lambda: (bus.s.write(jam), bus.s.flush()))
+        wr.start()                          # schreiben blockiert: parallel lesen
+        rx = b""
+        end = time.time() + 12.5
+        while time.time() < end and len(rx) < len(jam):
+            rx += bus.s.read(4096)
+        wr.join()
+        t_end = time.time()
+        rx, extra = rx[:len(jam)], rx[len(jam):]   # danach Gelesenes gehoert zum Nachher
+        bad = [i for i, x in enumerate(rx) if x != 0xFF]
+        info = "%d von %d Byte, %d abweichend" % (len(rx), len(jam), len(bad))
+        if bad:                             # Diagnose: wo und was kam dazwischen
+            i = bad[0]
+            info += "; ab Byte %d (%.2f s): %s" % (i, i * 10 / 38400, rx[max(0, i - 2):i + 10].hex(" "))
+        c("Bus belegt: kein Modul sendet dazwischen (Echo unveraendert)", rx == jam, info)
+        after = extra + listen(bus, 0.5, keep_status=True)
+        strip_status(after, bus.status)
+        late = sorted(set(s[1] for s in bus.status))
+        c("nach Belegung: beide senden ihren Status nach", late == sorted((A, B)),
+          " ".join("%02x@%.0fms" % (s[1], (s[0] - t_end) * 1000) for s in bus.status))
+
+    # 15. Tuersperre (0x4f: Jalousie 8/9, Tuer = Eingang 7 von 0x4d, nur vom Host gespielt;
+    #     wie im Haus: Eingang aktiv = Tuer zu, also negative Flanke = Tuer auf).
+    D, MOT = 0x4D, 0x0300
+    def door_reset():
+        raw(bus, [0x00, 0x02, A], 0.8)    # Jalousie anhalten; Tuerzustand gilt dann als zu
+    def blind():
+        return (bus.outputs(A) or 0) & MOT
+    door_reset()
+    raw(bus, [0x00, 0x27, D], 0.1)        # Flanke: Tuer auf
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    c("Tuer offen (Flanke): global ab ignoriert", blind() == 0, h(blind()))
+    raw(bus, [0x00, 0x68, A], 0.5)
+    c("Tuer offen: einzeln ab (00 68 4f) ignoriert", blind() == 0, h(blind()))
+    raw(bus, [0x00, 0x18, A], 0.5)        # Taster ab (Eingang 8 von 0x4f)
+    a = blind()
+    raw(bus, [0x00, 0x28, A], 0.1)
+    c("Tuer offen: Taster faehrt trotzdem", a == MOT, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x27, D], 0.1)
+    raw(bus, [0x00, 0x5F, 0x02], 0.5)
+    a = blind()
+    c("Tuer offen: global auf faehrt", a == 0x0100, h(a))
+    #     Zentraltaster (Eintrag mit Byte 5 = 0xc1: Eingang c auf / d ab von 0x4d)
+    door_reset()
+    raw(bus, [0x00, 0x27, D], 0.1)
+    raw(bus, [0x00, 0x1D, D], 0.5)        # Zentraltaster ab gedrueckt
+    a = blind()
+    raw(bus, [0x00, 0x2D, D], 0.1)
+    c("Tuer offen: Zentraltaster ab ignoriert", a == 0, h(a))
+    raw(bus, [0x00, 0x1C, D], 0.5)        # Zentraltaster auf gedrueckt
+    a = blind()
+    raw(bus, [0x00, 0x2C, D], 0.1)
+    c("Tuer offen: Zentraltaster auf faehrt", a == 0x0100, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x1D, D], 0.5)        # Tuer zu (nach Reset): Zentraltaster ab
+    a = blind()
+    raw(bus, [0x00, 0x2D, D], 0.1)
+    c("Tuer zu: Zentraltaster ab faehrt", a == MOT, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x27, D], 0.1)
+    raw(bus, [0x00, 0x17, D], 0.1)        # Flanke: Tuer zu
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    a = blind()
+    c("Tuer zu (Flanke): global ab faehrt", a == MOT, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x30, D, 0x00, 0x00, 0x00, 0x00], 0.1)   # Status: Eingang 7 inaktiv = auf
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    c("Tuer offen (Statusframe): global ab ignoriert", blind() == 0, h(blind()))
+    raw(bus, [0x00, 0x30, D, 0x80, 0x00, 0x00, 0x00], 0.1)   # Status: Eingang 7 aktiv = zu
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    a = blind()
+    c("Tuer zu (Statusframe): global ab faehrt", a == MOT, h(a))
+    door_reset()
+    raw(bus, [0x00, 0x01, 0xFF], 0.1)
+    raw(bus, [0x00, 0x02, A], 0.8)        # gespeicherte Ausgaenge wieder 0
+
+    # 16. CRC: ein Frame mit falscher oder fehlender CRC bewirkt nichts; der naechste
+    #     gueltige Frame wird trotzdem angenommen.
+    def bad(data):
+        f = fr(data)
+        return list(f[:-1]) + [f[-1] ^ 0x5A]
+    raw(bus, bad([0x00, 0x7F, 0x02]), 0.5, crc=False)
+    c("CRC falsch: global ab bewirkt nichts", blind() == 0, h(blind()))
+    raw(bus, [0x00, 0x7F, 0x02, 0x00, 0x7F, 0x02], 0.5, crc=False)   # wie cron heute
+    c("altes Format 00 7F 02 00 7F 02 bewirkt nichts", blind() == 0, h(blind()))
+    raw(bus, bad([0x00, 0x18, A]), 0.5, crc=False)                     # Taster ab, CRC falsch
+    a = blind()
+    raw(bus, [0x00, 0x28, A], 0.1)
+    c("CRC falsch: Flanke bewirkt nichts", a == 0, h(a))
+    raw(bus, bad([0x00, 0x05, A, 0xFF, 0x00]), 0.3, crc=False)
+    a = bus.outputs(A)
+    c("CRC falsch: Ausgaenge schreiben bewirkt nichts", a == 0, "A=%s" % h(a))
+    raw(bus, bad([0x00, 0x30, D, 0x00, 0x00, 0x00, 0x00]), 0.1, crc=False)   # "Tuer auf", CRC falsch
+    raw(bus, [0x00, 0x7F, 0x02], 0.5)
+    a = blind()
+    c("CRC falsch: Statusframe aendert Tuerzustand nicht (ab faehrt)", a == MOT, h(a))
+    door_reset()
+    r = raw(bus, bad([0x00, 0x04, A]) + list(fr([0x00, 0x04, A])), 0.15, crc=False)
+    c("gueltiger Frame direkt nach falschem wird angenommen", r == fr([0x00, 0x03, A]), r.hex(" "))
+    r = raw(bus, [0x00, 0x04, A], 0.15, crc=False)
+    c("Frame ohne CRC (Timeout): keine Antwort", r == b"", r.hex(" "))
+    c("danach antworten beide", alive(bus, A) and alive(bus, B))
+    #     Gegenprobe mit gueltiger CRC: Ausgaenge schreiben wirkt, Leseantworten tragen CRC.
+    raw(bus, [0x00, 0x05, A, 0x20, 0x00], 0.1)
+    a = bus.outputs(A)
+    c("CRC richtig: Ausgaenge schreiben wirkt (0020)", a == 0x0020, "A=%s" % h(a))
+    ok = True
+    info = []
+    for cmd, exp in ((0x06, None), (0xA5, b"\xff\xff"), (0xA4, b"\x00\x00"), (0xB0, None)):
+        r = raw(bus, [0x00, cmd, A], 0.15)
+        good = len(r) == 6 and r == fr(r[:5]) and r[:3] == bytes([0x00, 0x08, A])
+        if exp is not None:
+            good = good and r[3:5] == exp
+        ok &= good
+        info.append(r.hex(" "))
+    c("Antworten auf 06, A5, A4, B0 mit gueltiger CRC", ok, " | ".join(info))
+    raw(bus, [0x00, 0x01, 0xFF], 0.1)
+    raw(bus, [0x00, 0x02, A], 0.8)
 
     # 13. Reset per Bus (00 02 ID) startet ueber den Reset-Vektor neu.
     raw(bus, [0x00, 0x02, B], 0.5)

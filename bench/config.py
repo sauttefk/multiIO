@@ -2,9 +2,10 @@
 """Konfigurations-EEPROM eines multiIO-Moduls ueber RS485 lesen und schreiben.
 
 Protokoll (Firmware ab Branch config-bus):
-  lesen     00 0C ID blk                 -> 00 0D ID blk d0..d15 crc
+  lesen     00 0C ID blk crc             -> 00 0D ID blk d0..d15 crc
   schreiben 00 0E ID blk d0..d15 crc     -> 00 0D ID blk d0..d15 crc  (Block, wie gespeichert)
-  blk = 0..15 (EEPROM-Adresse blk*16), crc = CRC8 Dallas/Maxim ueber ID, blk, d0..d15.
+  blk = 0..15 (EEPROM-Adresse blk*16), crc = Frame-CRC (CRC8 Dallas/Maxim ueber CMD, ID,
+  blk, d0..d15), wie bei jedem Frame.
   Die Bytes 0..2 (Geraete-ID, gesicherte Ausgaenge) schreibt die Firmware nie.
   Bei aktiver Tabelle (Byte 3 != 0) nimmt die Firmware nur Block 0 mit Byte 3 = 0 an.
   Nach jedem angenommenen Schreibblock schaltet das Modul die Motor- und Richtungs-
@@ -31,19 +32,11 @@ import argparse
 import sys
 import time
 
-from modetest import Bus, check_host_temp
+from modetest import Bus, check_host_temp, crc8, fr
 
 CGET, CGACK, CSET = 0x0C, 0x0D, 0x0E
 ACTIONBASE = 3          # erstes Byte der Aktionstabelle; 0 = Tabelle leer
 PROTECTED = 3           # Bytes 0..2 schreibt die Firmware nicht
-
-
-def crc8(data, c=0):
-    for b in data:
-        c ^= b
-        for _ in range(8):
-            c = (c >> 1) ^ 0x8C if c & 1 else c >> 1
-    return c
 
 
 class ConfigError(Exception):
@@ -58,7 +51,7 @@ def _answer(dev, blk, r):
     if len(r) != 21 or r[:4] != bytes([0x00, CGACK, dev, blk]):
         raise ConfigError("Block %d: Antwort unvollstaendig oder falsch: %s" % (blk, r.hex(" ")))
     data, crc = r[4:20], r[20]
-    if crc8(bytes([dev, blk]) + data) != crc:
+    if crc8(r[1:20]) != crc:
         raise ConfigError("Block %d: CRC der Antwort falsch" % blk)
     return data
 
@@ -77,7 +70,7 @@ def write_block(bus, dev, blk, data, tries=3):
     """Block schreiben; liefert den gespeicherten Block. Fehler, wenn er abweicht."""
     data = bytes(data)
     assert len(data) == 16
-    frame = bytes([0x00, CSET, dev, blk]) + data + bytes([crc8(bytes([dev, blk]) + data)])
+    frame = bytes([0x00, CSET, dev, blk]) + data       # xfer haengt die CRC an
     lo = PROTECTED if blk == 0 else 0
     for i in range(tries):
         try:
@@ -121,8 +114,8 @@ def load_image(path):
 
 
 # Eintragslaengen je Modus wie numParameter in src/dispatch.asm; 0 = ungueltig
-LEN_NOPRESC = [0, 4, 2, 2, 4, 4, 4, 0, 5, 6, 0, 0, 0, 6, 6, 6]
-LEN_PRESC = [0, 4, 2, 2, 5, 5, 5, 0, 5, 6, 0, 0, 0, 6, 6, 6]
+LEN_NOPRESC = [0, 4, 2, 2, 4, 4, 4, 0, 5, 6, 5, 0, 0, 6, 6, 6]
+LEN_PRESC = [0, 4, 2, 2, 5, 5, 5, 0, 5, 6, 5, 0, 0, 6, 6, 6]
 
 
 def check_table(img):

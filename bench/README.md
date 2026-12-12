@@ -47,9 +47,11 @@ Für Modul B `-Spickit2sautter` statt `-SBUR142163742`.
   (`--quick`: ohne die 66-s-Langzeitprüfung). Module vorher frisch einschalten.
   Geprüft wird nur die Registerebene, nicht die Ausgangstreiber und nicht der
   Eingangspfad über die Optokoppler.
-- `bus.py BAUD SEKUNDEN [hex …]` – mithören bzw. einen Frame senden,
-  z. B. `bus.py 38400 1 00 04 4f` (Poll).
-- `bustime.py BAUD N` – misst die tatsächliche Sendedauer über das eigene Echo.
+- `bus.py BAUD SEKUNDEN [hex …]` – mithören bzw. Bytes unverändert senden; die CRC
+  muss mit angegeben werden, z. B. `bus.py 38400 1 00 04 4f 3c` (Poll an 0x4f).
+  Ohne sie ignoriert die Firmware mit CRC den Frame.
+- `bustime.py BAUD N` – sendet N Polls ohne CRC an ein nicht vorhandenes Gerät; misst
+  nur die Sendedauer über das Echo, die Module werten die Frames nicht aus.
 - `pk3volt.py` – liest Spannungen und Status des PICkit 3 (Scripting-Firmware).
 
 ## Konfiguration über den Bus (`config.py`)

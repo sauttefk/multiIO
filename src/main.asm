@@ -39,19 +39,19 @@ main
                 clrf    STATUS          ; ensure we are at bank0
                 clrf    INTCON          ; ensure int reg is clear
                 clrf    PIR1            ; clear peripheral irqs
-                clrf    PIR2            ; dito
+                clrf    PIR2            ; ditto
 
                 ; make sure all individual irqs are disabled
                 movlw   PIE1            ; get address for peripheral irq enable
-                movwf   FSR             ; setup fsr
+                movwf   FSR             ; set up FSR
                 clrf    INDF            ; and clear irq enable flags
 
                 movlw   PIE2            ; get address for second peripheral irq enable
-                movwf   FSR             ; setup fsr
+                movwf   FSR             ; set up FSR
                 clrf    INDF            ; and clear irq enable flags
 
                 banksel OSCCON
-                movlw   0x71            ; speedup to 8 MHz
+                movlw   0x71            ; speed up to 8 MHz
                 movwf   OSCCON
 
 #if baudrate == .115200
@@ -117,6 +117,7 @@ main
                 scall   initTimer2
                 scall   initUart
                 scall   initPlvd
+                scall   initStatus
                 enableirq
 
                 banksel funcUber
@@ -130,7 +131,7 @@ parseRx
 
 parseRx0        movfw   skipRxCnt       ; check if we are still skipping payload of a frame
                 bz      parseRx0a       ; (the interrupt routine discards it)
-                movlw   RXTIMEOUT
+                movlw   SKIPTIMEOUT
                 subwf   rxIdle,w
                 bnc     parseRxX        ; still skipping: keep the main loop running
                 clrf    skipRxCnt       ; sender went silent: stop skipping
@@ -144,6 +145,7 @@ parseRx0a       movfw   rxCount
 
                 xorlw   STARTBYTE       ; check if byte0 == 0
                 bnz     parseRx0        ; no start byte: discard it and stay idle
+                clrf    crc             ; frame crc runs from CMD on
                 incf    rxCount,f
                 movfw   rxCount
 
@@ -156,6 +158,7 @@ parseRx1        xorlw   0x01
                 movwf   rxByte1         ; store byte1
                 tstf    rxByte1
                 bz      parseRx0        ; another start byte: wait for byte1 again
+                pcall   CRC8
                 incf    rxCount,f
                 movfw   rxCount
 
@@ -163,6 +166,7 @@ parseRx2        pcall   getRx
                 bz      parseRxW
 
                 movwf   rxByte2         ; store byte2
+                pcall   CRC8
 
                 movfw   rxByte1
                 andlw   0xf0
@@ -171,7 +175,10 @@ parseRx2        pcall   getRx
                 xorlw   CMDPEDGE|CMDNEDGE   ; check for negative edge on input (0x2Y)
                 bnz     parseRx4        ; no negative edge detected
 
-parseRx3        movfw   rxByte1         ; edge detected
+parseRx3        pcall   rxCheck         ; edge detected: only with a good crc
+                bc      parseRxE
+                pcall   txConfirm
+                movfw   rxByte1
                 movwf   rxInput
                 movfw   rxByte2
                 movwf   rxDevID
@@ -182,30 +189,19 @@ parseRx3        movfw   rxByte1         ; edge detected
                 goto    parseRxE
                                         ; neither positive nor negative edge
 parseRx4        movfw   rxByte1
-                xorlw   CMDOFF          ; check for power off command
-                bz      fPowerOff
+                xorlw   CMDSTATUS       ; status frame: ours confirms a send,
+                bnz     parseRx4a       ; the inputs feed door locks
+                goto    fStatus
 
-                movfw   rxByte1
-                xorlw   CMDRESET        ; check for reset command
-                bz      fReset
-
-                movfw   rxByte1
-                xorlw   CMDID           ; check for poll command
-                bz      fPoll
-
-                movfw   rxByte1
-                xorlw   CMDTSET         ; check for write time
+parseRx4a       movfw   rxByte1         ; frames with payload first: their
+                xorlw   CMDTSET         ; handlers check the crc at the end
                 bz      fWrTime
-
-                movfw   rxByte1
-                xorlw   CMDTGET         ; check for read time command
-                bz      fRdTime
 
                 movfw   rxByte1
                 xorlw   CMDTGACK        ; check for read time answer
                 bnz     parseRx5
-                movlw   0x05
-                movwf   skipRxCnt       ; 5 bytes to skip
+                movlw   0x06
+                movwf   skipRxCnt       ; 5 bytes and crc to skip
                 goto    parseRxE
 
 parseRx5        movfw   rxByte1
@@ -228,6 +224,32 @@ parseRx5a       movfw   rxByte1
                 bz      fWrOutputs
 
                 movfw   rxByte1
+                xorlw   CMDIOANS        ; check for read inputs/outputs answer
+                bnz     parseRx6
+                movlw   0x03
+                movwf   skipRxCnt       ; 2 bytes and crc to skip
+                goto    parseRxE
+
+parseRx6        pcall   rxCheck         ; frames without payload: crc first;
+                bc      parseRxE        ; a broken or corrupted one is ignored
+
+                movfw   rxByte1
+                xorlw   CMDOFF          ; check for power off command
+                bz      fPowerOff
+
+                movfw   rxByte1
+                xorlw   CMDRESET        ; check for reset command
+                bz      fReset
+
+                movfw   rxByte1
+                xorlw   CMDID           ; check for poll command
+                bz      fPoll
+
+                movfw   rxByte1
+                xorlw   CMDTGET         ; check for read time command
+                bz      fRdTime
+
+                movfw   rxByte1
                 xorlw   CMDIRD          ; check for read inputs command
                 bz      fRdInputs
 
@@ -236,13 +258,6 @@ parseRx5a       movfw   rxByte1
                 bz      fRdOutputs
 
                 movfw   rxByte1
-                xorlw   CMDIOANS        ; check for read inputs/outputs answer
-                bnz     parseRx6
-                movlw   0x02
-                movwf   skipRxCnt       ; 2 bytes to skip
-                goto    parseRxE
-
-parseRx6        movfw   rxByte1
                 andlw   0xf0
                 xorlw   CMDI            ; read input Y on device ID
                 bz      fRdInput
@@ -284,16 +299,23 @@ parseRxX
                 bsf     funcUber,6      ; call function dispatcher in service mode
                 longcall dispatch
 
-mainLoop1
-                banksel msgNum
-                tstf    msgNum          ; check if there are messages in the ringbuffer queue
-                bz      mainLoop2       ; queue is empty
+mainLoop1       ;{
+; Event frames (input edges) go out one at a time. Each waits for a silent bus
+; (carrier sense, slot by device ID), and must come back unchanged as our own
+; echo (parseRx3). Otherwise it is sent again after a random backoff.
+                banksel txFrame
+                tstf    txFrame
+                bnz     txPending
+                tstf    msgPhase
+                bnz     genScan
+                tstf    msgNum          ; check if there are messages in the ring buffer queue
+                bz      statCheck       ; queue is empty
 
-                movfw   msgGetPtr       ; current queue read pointer
-                addlw   LOW(msgBuf)     ; base address of message buffer queue
+                movfw   msgGetPtr       ; positive edges: input & edge
+                addlw   LOW(msgBuf)
                 bankisel    msgBuf
-                movwf   FSR             ; set FSR to current queue read position
-                movff   INDF,msgLo      ; get
+                movwf   FSR
+                movff   INDF,msgLo
                 incf    FSR,F
                 movff   INDF,msgHi
                 incf    FSR,F
@@ -302,38 +324,43 @@ mainLoop1
                 incf    FSR,F
                 movfw   INDF
                 andwf   msgHi,F
-                iorwf   msgLo,W
-                bz      genMessage2
-
+                movlw   0x01
+                movwf   msgPhase
                 movlw   0xff
                 movwf   msgID           ; initialise bit counter
 
-genMessage1     incf    msgID,F
+genScan         incf    msgID,F
                 movfw   msgID
                 xorlw   0x10
-                bz      genMessage2     ; exit if all 16 bits checked
+                bz      genPhaseEnd     ; all 16 bits checked
                 rrf     msgHi,F
                 rrf     msgLo,F
-                bnc     genMessage1     ; no change in this bit continue with next
+                bnc     genScan         ; no change in this bit: continue with the next
 
-                movlw   0x00
-                pcall   putTx
-                movfw   msgID
-                iorlw   0x10            ; positive edge
-                pcall   putTx
+                movfw   msgID           ; found one: make it the pending frame
+                btfss   msgPhase,1
+                iorlw   CMDPEDGE
+                btfsc   msgPhase,1
+                iorlw   CMDNEDGE
+                movwf   txFrame
+                movlw   TXTRIES
+                movwf   txTries
                 movfw   deviceID
-                pcall   putTx
-                goto    genMessage1
+                andlw   TXSLOTS
+                addlw   0x02            ; >= 2 ticks: at least 2 ms of silence
+                movwf   txWait
+                goto    mainLoop2
 
-genMessage2     movfw   msgGetPtr       ; current read pointer
-                addlw   LOW(msgBuf)     ; base address of message buffer
-                movwf   FSR             ; set FSR to current read position
-                movfw   INDF
-                xorlw   0xff
+genPhaseEnd     btfsc   msgPhase,1
+                goto    genNext
+                movfw   msgGetPtr       ; negative edges: ~input & edge
+                addlw   LOW(msgBuf)
+                bankisel    msgBuf
+                movwf   FSR
+                comf    INDF,W
                 movwf   msgLo
                 incf    FSR,F
-                movfw   INDF
-                xorlw   0xff
+                comf    INDF,W
                 movwf   msgHi
                 incf    FSR,F
                 movfw   INDF
@@ -341,38 +368,154 @@ genMessage2     movfw   msgGetPtr       ; current read pointer
                 incf    FSR,F
                 movfw   INDF
                 andwf   msgHi,F
-                iorwf   msgLo,W
-                bz      genMessage4
-
+                movlw   0x02
+                movwf   msgPhase
                 movlw   0xff
-                movwf   msgID           ; initialise bit counter
+                movwf   msgID
+                goto    genScan
 
-genMessage3     incf    msgID,F
-                movfw   msgID
-                xorlw   0x10
-                bz      genMessage4     ; exit if all 16 bits checked
-                rrf     msgHi,F
-                rrf     msgLo,F
-                bnc     genMessage3     ; no change in this bit continue with next
+genNext         clrf    msgPhase        ; queue entry done
+                movlw   0x04
+                addwf   msgGetPtr,F     ; increment read pointer by 4
+                movlw   (MSGBUFSIZE)-1  ; MSGBUFSIZE must be a power of 2
+                andwf   msgGetPtr,F     ; mask read pointer to get easy wrap around
+                movlw   -0x04
+                addwf   msgNum,F        ; decrement number of bytes in ring buffer
+                goto    mainLoop2
 
-                movlw   0x00
+txPending       btfsc   txFrame,7
+                goto    txEcho
+                tstf    rxCount         ; a frame is being received
+                bnz     mainLoop2
+                tstf    skipRxCnt       ; payload of a frame still expected
+                bnz     mainLoop2
+                tstf    rxNum           ; received bytes not parsed yet
+                bnz     mainLoop2
+                tstf    txNum           ; an answer is still going out
+                bnz     mainLoop2
+                movfw   txWait          ; carrier sense: bus silent long enough?
+                subwf   rxIdle,w
+                bnc     mainLoop2
+                movlw   RXTIMEOUT       ; not while receivers may just be dropping an
+                subwf   rxIdle,w        ; incomplete frame: silence RXTIMEOUT..SKIPTIMEOUT
+                bnc     txSend
+                movlw   SKIPTIMEOUT
+                subwf   rxIdle,w
+                bnc     mainLoop2
+txSend          btfss   PORTC,7         ; RX line low: a byte is starting right now
+                goto    mainLoop2
+                clrf    rxIdle          ; echo timeout counts from here
+                bsf     txFrame,7
+                pcall   putStart
+                banksel txFrame
+                movfw   txFrame
+                andlw   0x7f
                 pcall   putTx
-                movfw   msgID
-                iorlw   0x20            ; negative edge
-                pcall   putTx
+                banksel deviceID
                 movfw   deviceID
                 pcall   putTx
-                goto    genMessage3
+                banksel txFrame
+                movfw   txFrame
+                xorlw   0x80|CMDSTATUS
+                bnz     txSendE
+                banksel iInputLo        ; status payload: what is sent is remembered
+                movfw   iInputLo
+                banksel statInLo
+                movwf   statInLo
+                pcall   putTx
+                banksel iInputHi
+                movfw   iInputHi
+                banksel statInHi
+                movwf   statInHi
+                pcall   putTx
+                banksel outputLo
+                movfw   outputLo
+                banksel statOutLo
+                movwf   statOutLo
+                pcall   putTx
+                banksel outputHi
+                movfw   outputHi
+                banksel statOutHi
+                movwf   statOutHi
+                pcall   putTx
+txSendE         pcall   putEnd          ; frame crc
+                goto    mainLoop2
 
-genMessage4     movlw   0x04
-                addwf   msgGetPtr,F     ; increment write pointer by 4
-                movlw   (MSGBUFSIZE)-1  ; MSGBUFSIZE must be a power of 2
-                andwf   msgGetPtr,F     ; mask write pointer to get easy wrap around
-                movlw   -0x04
-                addwf   msgNum,F        ; decrement number of bytes in ringbuffer
+txEcho          tstf    txNum           ; still sending
+                bnz     mainLoop2
+                tstf    rxCount         ; received bytes not parsed yet:
+                bnz     mainLoop2       ; the echo may still be among them
+                tstf    rxNum
+                bnz     mainLoop2
+                movlw   ECHOTICKS       ; bus silent, but parseRx3 has not seen
+                subwf   rxIdle,w        ; our frame: it was garbled
+                bnc     mainLoop2
+                bcf     txFrame,7
+                decfsz  txTries,f
+                goto    txBackoff
+                clrf    txFrame         ; give up on this frame
+                goto    mainLoop2
 
-mainLoop2       goto    parseRx
+txBackoff       movfw   TMR0            ; random backoff
+                xorwf   deviceID,w
+                andlw   TXBACKOFF
+                addlw   0x02
+                movwf   txWait
+                goto    mainLoop2
 
+statCheck       banksel iInputLo        ; status frame due? On any change of inputs or
+                movfw   iInputLo        ; outputs since the last one, and periodically
+                movwf   temp1
+                movfw   iInputHi
+                movwf   temp2
+                movfw   outputLo
+                movwf   temp3
+                movfw   outputHi
+                movwf   temp4
+                banksel statInLo
+                movfw   temp1
+                xorwf   statInLo,w
+                bnz     statDue
+                movfw   temp2
+                xorwf   statInHi,w
+                bnz     statDue
+                movfw   temp3
+                xorwf   statOutLo,w
+                bnz     statDue
+                movfw   temp4
+                xorwf   statOutHi,w
+                bnz     statDue
+                movfw   statNext        ; periodic: time+1 - statNext >= 0 (mod 256)
+                subwf   time+1,w
+                andlw   0x80
+                bnz     mainLoop2
+                movlw   STATPERIOD      ; keep the phase: stays staggered by ID
+                addwf   statNext,f
+statDue         banksel txFrame
+                movlw   CMDSTATUS
+                movwf   txFrame
+                movlw   TXTRIES
+                movwf   txTries
+                movfw   deviceID
+                andlw   TXSLOTS
+                addlw   0x02
+                movwf   txWait
+                ;}
+
+mainLoop2       banksel skipRxCnt       ; parseRx works in bank 0
+                goto    parseRx
+
+
+txConfirm       movfw   rxByte2         ;{ our own frame came back unchanged
+                xorwf   deviceID,w      ; (rxByte1, rxByte2): pending frame sent
+                skpz
+                return                  ; not from us
+                movfw   txFrame
+                xorlw   0x80            ; sent, echo awaited?
+                xorwf   rxByte1,w
+                skpnz
+                clrf    txFrame
+                return                  ;}
 
 powerDown       disableirq
                 bcf     PIR2,LVDIF      ; clear low voltage detection bit
@@ -386,6 +529,7 @@ endless         goto    parseRx         ;}
 
 #include        "uberFunctions.asm"
 #include        "serial.asm"
+#include        "crc.asm"
  if $ > 0x1000
     error "code of page 1 exceeds 0x0FFF"
  endif
@@ -397,7 +541,6 @@ endless         goto    parseRx         ;}
 #include        "functions.asm"
 #include        "utils.asm"
 #include        "eeprom.asm"
-#include        "crc.asm"
  if $ > 0x1800
     error "code of page 2 exceeds 0x17FF"
  endif

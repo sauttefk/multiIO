@@ -40,11 +40,11 @@ DEFINES         ;{
 ; mode 7 - unused: ends the table evaluation
 ; mode 8 - 5 retriggerable timer
 ; mode 9 - 5 blinker
-; mode a - 1 nop
+; mode a - 5 door lock for a blind
 ; mode b - 1 nop
 ; mode c - 1 nop
 ; mode d - 6 awning (output1: on/off output2: open/close)
-; mode e - 6 blind (output1: on/off output2: up/down
+; mode e - 6 blind (output1: on/off output2: up/down)
 ; mode f - 6 window (output1: up output2: down)
 
 ; prescale+mode | output | input | device1 | delay(opt) | device2
@@ -78,15 +78,26 @@ DEFINES         ;{
 #define CMDCGACK    0x0D ;| 0x0D  | ID    | blk   | 16+1  |  ok  | answer: 16 eeprom bytes and crc
 #define CMDCSET     0x0E ;| 0x0E  | ID    | blk   | 16+1  |  ok  | write eeprom block blk, 16 bytes and crc,
                          ;|       |       |       |       |      | answered with CMDCGACK of the stored block
-                         ; crc = CRC8 (Dallas/Maxim) over ID, blk and the 16 data bytes.
+                         ; crc = the frame crc (CRC8 Dallas/Maxim over CMD, ID, blk and the 16 data bytes).
                          ; eeprom bytes 0..2 (device ID, saved outputs) are never written.
 #define CFGBLKSKIP  .18  ; bytes after ID in CMDCGACK/CMDCSET: blk, 16 data, crc
 #define RXTIMEOUT   .25  ; silent gap (2 ms ticks) after which an incomplete frame is dropped
+#define SKIPTIMEOUT .29  ; others stop skipping a frame's payload later than its receiver gives
+                         ; up waiting for it (RXTIMEOUT), so they never send into its payload
+#define TXSLOTS     0x03 ; event frames: bus silent for 2 + (ID & TXSLOTS) ticks before sending
+#define TXBACKOFF   0x07 ; after a collision: 2 + (random & TXBACKOFF) ticks
+#define ECHOTICKS   .3   ; no correct echo after this silence (2 ms ticks): collision
+#define TXTRIES     .8   ; sends of one event frame before it is dropped
 #define CMDNEEDCFG  0x0F ;| 0x0F  | 0xFF  |       |       |      | need config (after pressing key)
 
 #define CMDPEDGE    0x10 ;| 0x1Y  | ID    |       |       |  ok  | positive edge on input Y on device ID
 
 #define CMDNEDGE    0x20 ;| 0x2Y  | ID    |       |       |  ok  | negative edge on input Y on device ID
+
+#define CMDSTATUS   0x30 ;| 0x30  | ID    | inLo inHi outLo outHi |  ok  | status of device ID: debounced
+                         ;|       |       |       |       |      | inputs, outputs; sent every
+                         ;|       |       |       |       |      | STATPERIOD and at once on a change
+#define STATPERIOD  .39  ; status period in 256 ms units (10 s)
 
 #define CMDSOFF     0x40 ;| 0x4Y  | ID    |       |       |  ok  | blinds up/windows close/lights off output Y on device ID
 #define CMDGOFF     0x50 ;| 0x5G  | GG    |       |       | XXXX | blinds up/windows close/lights off group GGG
@@ -107,6 +118,6 @@ DEFINES         ;{
 #define CMDO        0xA0 ;| 0xAY  | ID    |       |       |  ok  | read output Y on device ID
 #define CMDI        0xB0 ;| 0xBY  | ID    |       |       |  ok  | read input Y on device ID
 
-                         ; TODO ### blind down inhibit (single)
+                         ; blind down inhibit: door lock, mode a
                          ; TODO ### window open inhibit (single)
 ;}

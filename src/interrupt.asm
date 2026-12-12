@@ -30,7 +30,7 @@ iTestTimer2     bsf     STATUS,RP0      ; PIE1 is in bank 1
                 goto    iExit           ; no, so exit ISR
                 bcf     STATUS,RP0      ; select SFR bank
                 btfss   PIR1,TMR2IF     ; test if timer2 rollover occurred
-                goto    iExit           ; no so exit isr
+                goto    iExit           ; no, so exit ISR
                 bcf     PIR1,TMR2IF     ; clear timer2 H/W flag
 
                 incfsz  rxIdle,w        ; count 2 ms ticks since the last received byte
@@ -101,14 +101,14 @@ iSkipRx         ;{
                 skpnz
                 return
 
-                movfw   rxNum           ; check if there is a character in the ringbuffer
+                movfw   rxNum           ; check if there is a character in the ring buffer
                 skpnz
                 return
 
                 incf    rxGetPtr,f      ; increment read pointer
-                movlw   (BUFSIZE)-1     ; BUFSIZE must be to the power of 2
+                movlw   (BUFSIZE)-1     ; BUFSIZE must be a power of 2
                 andwf   rxGetPtr,f      ; mask read pointer to get easy wrap around
-                decf    rxNum,f         ; decrement number of bytes in ringbuffer
+                decf    rxNum,f         ; decrement number of bytes in ring buffer
                 decf    skipRxCnt,f     ; decrement skip rx counter
                 goto    iSkipRx         ;}
 
@@ -256,7 +256,7 @@ iGetInput       ;{
                 banksel iInSampleLo
                 andlw   0x0f
                 iorwf   iInSampleLo,f
-                swapf   iInSampleLo,f   ; swap to nibbles into the right place
+                swapf   iInSampleLo,f   ; swap the nibbles into the right place
                 comf    iInSampleLo,f   ; inverted logic
 
 ; get input of port 2 high nibble
@@ -529,7 +529,7 @@ iQueueMsg       ;{
                 return                  ; deflect when no change occurred
 
                 movfw   msgNum
-                xorlw   MSGBUFSIZE      ; check if there is free space in the ringbuffer
+                xorlw   MSGBUFSIZE      ; check if there is free space in the ring buffer
                 skpnz
                 return                  ; discard if buffer full
 
@@ -537,15 +537,15 @@ iQueueMsg       ;{
                 addlw   LOW(msgBuf)     ; base address of tx buffer
                 movwf   FSR             ; set FSR to current write position
                 bankisel    msgBuf
-                movff   iInputLo,INDF   ; store into ringbuffer
+                movff   iInputLo,INDF   ; store into ring buffer
                 incf    FSR,f
-                movff   iInputHi,INDF   ; store into ringbuffer
+                movff   iInputHi,INDF   ; store into ring buffer
                 incf    FSR,f
-                movff   iEdgeLo,INDF    ; store into ringbuffer
+                movff   iEdgeLo,INDF    ; store into ring buffer
                 incf    FSR,f
-                movff   iEdgeHi,INDF    ; store into ringbuffer
+                movff   iEdgeHi,INDF    ; store into ring buffer
                 movlw   0x04
-                addwf   msgNum,f        ; increment number of bytes in ringbuffer
+                addwf   msgNum,f        ; increment number of bytes in ring buffer
                 addwf   msgPutPtr,f     ; increment write pointer by 4
                 movlw   (MSGBUFSIZE)-1  ; MSGBUFSIZE must be a power of 2
                 andwf   msgPutPtr,f     ; mask write pointer to get easy wrap around
@@ -576,27 +576,27 @@ iTxHandler      ;{
 ; ===============================================================
 ;  iTxHandler - handles the transmission of bytes on serial com
 ;  called on transmitter and cyclic interrupt.
-;  recovers byte from ringbuffer
+;  recovers byte from ring buffer
 ; ===============================================================
                 banksel txNum
-                tstf    txNum           ; check if there is a character in the ringbuffer
+                tstf    txNum           ; check if there is a character in the ring buffer
                 bz      iTxHandler1
 
                 movfw   txGetPtr        ; current read pointer
                 addlw   LOW(txBuf)      ; base address of tx buffer
                 movwf   FSR             ; set FSR to current read position
                 bankisel    txBuf
-                movfw   INDF            ; store get char from ringbuffer
+                movfw   INDF            ; get char from ring buffer
                 bsf     PORTC,5         ; enable RS485 transmitter
                 movwf   TXREG           ; send char
                 incf    txGetPtr,f      ; increment read pointer
-                movlw   (BUFSIZE)-1     ; BUFSIZE must be to the power of 2
+                movlw   (BUFSIZE)-1     ; BUFSIZE must be a power of 2
                 andwf   txGetPtr,f      ; mask read pointer to get easy wrap around
-                decf    txNum,f         ; increment number of bytes in ringbuffer
+                decf    txNum,f         ; decrement number of bytes in ring buffer
                 return
 
 iTxHandler1     movlw   PIE1            ; get address for tx irq enable
-                movwf   FSR             ; setup fsr
+                movwf   FSR             ; set up FSR
                 bcf     INDF,TXIE       ; and disable tx irq
                 return  ;}
 
@@ -607,35 +607,35 @@ iRxHandler  ;{
 
                 banksel RCSTA
                 btfss   RCSTA,OERR      ; test for overrun error
-                goto    rxCheckFraming  ; when overrun, uart will stop receiving the continuous
+                goto    rxCheckFraming  ; on an overrun the UART stops receiving; the continuous
                                         ; receive bit must then be reset
                 bcf     RCSTA,CREN      ; clear continuous receive bit
                 bsf     RCSTA,CREN      ; and set it again
 
 rxCheckFraming
-                btfsc   RCSTA,FERR      ; check from framing errors
-                goto    rxDiscardByte   ; framing error do not store this byte
+                btfsc   RCSTA,FERR      ; check for framing errors
+                goto    rxDiscardByte   ; framing error: do not store this byte
                                         ; read rx reg and discard byte
 rxCheckBuffer
                 movfw   rxNum
-                addlw   -BUFSIZE+1      ; check if there is free space in the ringbuffer
+                addlw   -BUFSIZE+1      ; check if there is free space in the ring buffer
                 bz      rxBufferFull
 
                 movfw   rxPutPtr        ; current write pointer
                 addlw   LOW(rxBuf)      ; base address of rx buffer
                 movwf   FSR             ; set FSR to current write position
                 bankisel    rxBuf
-                movff   RCREG,INDF      ; store char into ringbuffer
-                incf    rxNum,f         ; increment number of bytes in ringbuffer
+                movff   RCREG,INDF      ; store char into ring buffer
+                incf    rxNum,f         ; increment number of bytes in ring buffer
                 clrf    rxIdle          ; restart the silence counter
                 incf    rxPutPtr,f      ; increment write pointer
-                movlw   (BUFSIZE)-1     ; BUFSIZE must be to the power of 2
+                movlw   (BUFSIZE)-1     ; BUFSIZE must be a power of 2
                 andwf   rxPutPtr,f      ; mask write pointer to get easy wrap around
                 goto    iTxOff
 
 rxBufferFull                            ; no room for more bytes, set overrun flag
 ;               bsf     _BufferOverrun
-rxDiscardByte                           ; optional an error flag could be set to indicate comm error.
+rxDiscardByte                           ; optionally an error flag could be set to indicate comm error.
                 tstf    RCREG           ; read byte and discard
                 ;}
 

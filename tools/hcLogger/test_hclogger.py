@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Test fuer hcLogger: Bytestrom mit Pausen ueber eine FIFO einspeisen, Log pruefen.
-Aufruf: test_hclogger.py BINARY_V1 BINARY_V2   (gebaut mit -DLOCKPATH=\"<tmpdir>\")"""
+Aufruf: test_hclogger.py BINARY_V1 BINARY_V2 [BINARY_CRC]   (gebaut mit -DLOCKPATH=\"<tmpdir>\")"""
 import os, subprocess, sys, tempfile, time
 
 def run(binary, chunks):
@@ -54,5 +54,28 @@ ok &= check("V2: Konfigurationsblock 21 Byte",
             ["21 S0 D4f Id", "3 CMDPEDGE D4f I3"])
 ok &= check("V2: Blocklesen 00 0C ID blk",
             run(v2, [[0, 0x0c, 0x4f, 0], edge]), ["4 S0 D4f Ic", "3 CMDPEDGE D4f I3"])
+if len(sys.argv) > 3:
+    v3 = sys.argv[3]
+    def crc8(d):
+        c = 0
+        for b in d:
+            c ^= b
+            for _ in range(8):
+                c = (c >> 1) ^ 0x8C if c & 1 else c >> 1
+        return c
+    fr = lambda d: d + [crc8(d[1:])]
+    e = fr([0x00, 0x13, 0x4f])
+    ok &= check("CRC: Flanke 4 Byte, Status 8 Byte, CRC-Byte 00 kein Frame",
+                run(v3, [e, fr(st(0, 0x20)), fr([0, 0x12, 0x21])] + [e]),   # CRC von 12 21 ist 00
+                ["4 CMDPEDGE D4f I3", "8 STATUS D4f in=0000 out=0020", "4 CMDPEDGE D21 I2",
+                 "4 CMDPEDGE D4f I3"])
+    ok &= check("CRC: falsche CRC wird CRCERR, Folgeframe normal",
+                run(v3, [e[:3] + [e[3] ^ 1], e]), ["4 CRCERR D4f C13", "4 CMDPEDGE D4f I3"])
+    blk = [0, 0x0d, 0x4f, 1] + [0, 0x13, 0x4f] * 5 + [0]
+    ok &= check("CRC: Konfigurationsblock bleibt 21 Byte",
+                run(v3, [fr(blk), e]), ["21 S0 D4f Id", "4 CMDPEDGE D4f I3"])
+    ok &= check("CRC: altes Format 00 7F 02 00 7F 02 -> CRCERR",
+                run(v3, [[0, 0x7f, 0x02, 0, 0x7f, 0x02], 0.15, e]),
+                ["4 CRCERR D02 C7f", "4 CMDPEDGE D4f I3"])
 print("ERGEBNIS:", "alle bestanden" if ok else "FEHLER")
 sys.exit(0 if ok else 1)
