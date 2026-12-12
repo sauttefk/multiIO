@@ -1,11 +1,11 @@
 #!/bin/sh
-# Prueft auf Modul A (0x4f, PICkit 3): im EEPROM gespeicherte Motorausgaenge werden
+# Prüft auf Modul A (0x4f, PICkit 3): im EEPROM gespeicherte Motorausgänge werden
 # beim Einschalten nie wiederhergestellt, Lichter schon.
 #   Aufruf: savedout-test.sh TEST.hex NORMAL.hex
 #   TEST.hex:   gebaut mit gpasm ... -D device=0x4f -D savedOutputs=0x0320
 #               (0x0020 Licht, 0x0300 Jalousie Motor + Richtung)
 #   NORMAL.hex: die normale Firmware, wird am Ende wieder aufgespielt
-# Erwartet: nach dem Einschalten Ausgaenge 0x0020.
+# Erwartet: nach dem Einschalten Ausgänge 0x0020.
 set -u
 TEST=$1; NORMAL=$2
 cd /root/src/pk3fw || exit 1

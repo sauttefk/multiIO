@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test fuer hcLogger: Bytestrom mit Pausen ueber eine FIFO einspeisen, Log pruefen.
+"""Test für hcLogger: Bytestrom mit Pausen über eine FIFO einspeisen, Log prüfen.
 Aufruf: test_hclogger.py BINARY_V1 BINARY_V2 [BINARY_CRC]   (gebaut mit -DLOCKPATH=\"<tmpdir>\")"""
 import os, subprocess, sys, tempfile, time
 
@@ -26,7 +26,7 @@ def check(name, got, exp):
 v1, v2 = sys.argv[1], sys.argv[2]
 ok = True
 edge = [0x00, 0x13, 0x4f]
-# 1. Laenge haengt vom eigenen Kommandobyte ab, nicht vom vorigen Frame
+# 1. Länge hängt vom eigenen Kommandobyte ab, nicht vom vorigen Frame
 ok &= check("V1: 05-Frame nach Flanke, Flanke danach", run(v1, [edge, [0, 5, 0x4f, 0x13, 0x00], [0, 0x24, 0x4f]]),
             ["3 CMDPEDGE D4f I3", "5 S0 D4f I5", "3 CMDNEDGE D4f I4"])
 # 2. doppeltes Startbyte, Fremdbytes zwischen Frames
@@ -45,7 +45,7 @@ ok &= check("V1: Zeitantwort 8 Byte", run(v1, [[0, 0x0b, 0x4f, 0, 0x13, 0x4f, 0,
 ok &= check("V1: Kommando FF", run(v1, [[0, 0xff, 0x02], edge]), ["3 Sf D02 If", "3 CMDPEDGE D4f I3"])
 # V2
 st = lambda i, o: [0, 0x30, 0x4f, i & 255, i >> 8, o & 255, o >> 8]
-ok &= check("V2: Status nur bei Aenderung, Nutzdaten 00 nicht als Frame",
+ok &= check("V2: Status nur bei Änderung, Nutzdaten 00 nicht als Frame",
             run(v2, [st(0, 0), st(0, 0), edge, st(0, 0x20), st(0, 0x20), st(0, 0)]),
             ["7 STATUS D4f in=0000 out=0000", "3 CMDPEDGE D4f I3",
              "7 STATUS D4f in=0000 out=0020", "7 STATUS D4f in=0000 out=0000"])

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Misst ueber das eigene Echo, wie lange der Adapter fuer N Bytes wirklich braucht."""
+"""Misst über das eigene Echo, wie lange der Adapter für N Bytes wirklich braucht."""
 import sys, time, serial
 baud = int(sys.argv[1]); frames = int(sys.argv[2])
-tx = bytes([0x00, 0x04, 0x01]) * frames          # Poll an nicht vorhandenes Geraet 0x01
+tx = bytes([0x00, 0x04, 0x01]) * frames          # Poll an nicht vorhandenes Gerät 0x01
 s = serial.Serial("/dev/ttyUSB0", baud, timeout=0.02)
 s.reset_input_buffer(); time.sleep(0.2)
 t0 = time.time(); s.write(tx)

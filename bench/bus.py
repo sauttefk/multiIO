@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""multiIO-Bus: mithoeren und einzelne Frames senden.  bus.py BAUD SEKUNDEN [hex-bytes ...]"""
+"""multiIO-Bus: mithören und einzelne Frames senden.  bus.py BAUD SEKUNDEN [hex-bytes ...]"""
 import sys, time, serial
 baud, secs = int(sys.argv[1]), float(sys.argv[2])
 tx = bytes(int(x, 16) for x in sys.argv[3:])

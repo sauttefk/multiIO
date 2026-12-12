@@ -1,5 +1,5 @@
 #!/bin/sh
-# pk2cmd mit Temperaturpruefung: wartet, bis die CPU unter LIMIT_C liegt (Standard 70 C),
+# pk2cmd mit Temperaturprüfung: wartet, bis die CPU unter LIMIT_C liegt (Standard 70 C),
 # und bricht nach MAX_WAIT Sekunden (Standard 600) ab. Aufruf wie pk2cmd: pk.sh -SBUR... -PPIC16F946 -X -I
 LIMIT_C=${LIMIT_C:-70}
 MAX_WAIT=${MAX_WAIT:-600}
