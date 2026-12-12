@@ -187,10 +187,15 @@ my @f = (0x7F, 0x02); print pack("C*", 0x00, @f, crc8(@f));   # 00 7F 02 12
 #### Senden mit mehreren Teilnehmenden (Multimaster)
 Flanken- und Statusframes sendet ein Modul von sich aus. Damit sich mehrere Module
 nicht gegenseitig stören:
-- **Carrier Sense:** Ein Frame geht erst hinaus, wenn der Bus 2 + (ID & 3) Ticks à 2 ms
-  still war, kein Frame gerade empfangen wird, keine eigene Antwort mehr läuft und die
+- **Carrier Sense:** Ein Flankenframe geht erst hinaus, wenn der Bus 2 + (ID & 3) Ticks
+  à 2 ms still war, ein Statusframe erst nach 30 + 2 × (ID & 0x0F) Ticks (60–120 ms), kein Frame gerade empfangen wird, keine eigene Antwort mehr läuft und die
   RX-Leitung in diesem Moment Ruhepegel hat. Zwischen 50 und 58 ms Stille (Empfangende
   verwerfen gerade unvollständige Frames) beginnt kein Frame.
+- **Gestaffelter Status:** Nach einem Zentralbefehl wie `00 7F 02` haben alle Module
+  gleichzeitig einen Status fällig. Jedes hat einen eigenen Slot, also senden sie
+  nacheinander in ID-Reihenfolge statt gleichzeitig (Bench: 0x4e nach 112–122 ms, 0x4f
+  nach 244 ms). Flanken (Tastendrücke) warten kürzer und gehen immer vor. Das untere
+  Nibble der ID muss deshalb je Bus verschieden sein (Haus: 0x01–0x10, erfüllt).
 - **Grenze:** Beginnen zwei Teilnehmende auf wenige µs gleichzeitig, kann ein Treiber den
   anderen überdecken. Dann sieht der Sender sein Echo korrekt, obwohl die anderen einen
   anderen Frame empfangen haben. Die Echo-Prüfung erkennt also nicht jede Kollision.

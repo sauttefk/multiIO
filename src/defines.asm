@@ -98,6 +98,9 @@ DEFINES         ;{
                          ;|       |       |       |       |      | inputs, outputs; sent every
                          ;|       |       |       |       |      | STATPERIOD and at once on a change
 #define STATPERIOD  .39  ; status period in 256 ms units (10 s)
+#define STATSLOT    .30  ; status frames: bus silent for STATSLOT + 2 x (ID & 0x0f) ticks
+                         ; (60..120 ms; above SKIPTIMEOUT, so no clash with skipping);
+                         ; the low nibble of the ID must differ between modules of a bus
 
 #define CMDSOFF     0x40 ;| 0x4Y  | ID    |       |       |  ok  | blinds up/windows close/lights off output Y on device ID
 #define CMDGOFF     0x50 ;| 0x5G  | GG    |       |       | XXXX | blinds up/windows close/lights off group GGG
