@@ -30,6 +30,8 @@
 #include <stdlib.h>
 #include <time.h>
 #include <errno.h>
+#include <stdarg.h>
+#include <sys/stat.h>
 #include "config.h"
 #include "version.h"
 
@@ -130,11 +132,12 @@ static int frame_len_base (unsigned char cmd) {
 }
 
 void usage (char *prog) {
-  printf ("usage: %s [ -V ] [ -s ] [ -l <logfile> ] [ -f <device> ]\n", prog);
+  printf ("usage: %s [ -V ] [ -s ] [ -l <logfile> ] [ -f <device> ] [ -q <fifo> ]\n", prog);
   printf ("\tdefault device: "DEFTTY"\n");
   printf ("\t-f <device>\tread from <device> (a plain file is replayed, for tests)\n");
   printf ("\t-l <logfile>\tuse specified <logfile>\n");
   printf ("\t-s\tuse syslog instead of logfile\n");
+  printf ("\t-q <fifo>\tsend frames written to <fifo> (one per line, hex, without crc)\n");
   printf ("\t-V\tprint version and exit\n");
 }
 
@@ -174,6 +177,9 @@ static void fail (const char *msg) {
   exit (2);
 }
 
+static long long now_ms (void);
+static long long last_rx_ms;
+
 /*
  * Read one byte. Returns 1, or 0 if nothing came within timeout_ms
  * (timeout_ms < 0: wait forever). At the end of a replayed file, or on a
@@ -196,7 +202,10 @@ static int read_byte (unsigned char *b, int timeout_ms) {
     }
     if (r == 0) return 0;
     r = read (fd, b, 1);
-    if (r == 1) return 1;
+    if (r == 1) {
+      last_rx_ms = now_ms ();
+      return 1;
+    }
     if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
     if (r == 0) {
       fprintf (stderr, "end of input\n");
@@ -221,6 +230,210 @@ static void log_line (const char *logf, const char *line) {
   }
 }
 
+/*
+ * Sending (option -q FIFO). Other programs write one frame per line into the
+ * FIFO: hex bytes without crc, e.g. "00 7F 02". The logger owns the bus: it
+ * sends one frame at a time after the bus has been silent for CS_MS (and
+ * appends the crc with PROTO_CRC). The frame must come back unchanged as its
+ * own echo within ECHO_MS, otherwise it is sent again after a random backoff,
+ * at most SEND_TRIES times; then it is dropped and logged as SENDFAIL. The
+ * echo itself is logged like any other frame.
+ */
+#define QLEN 128
+#define QFRAME 32
+#define CS_MS 20            // below the modules' frame timeout (50 ms)
+#define ECHO_MS 150         // includes USB latency of the adapter
+#define SEND_TRIES 5
+
+static const char *log_path;
+static int fifo_fd = -1;
+static unsigned char q_buf[QLEN][QFRAME];
+static int q_len[QLEN];
+static int q_head, q_count, q_tries;
+static long long echo_deadline;     // ms; 0: no echo awaited
+static long long backoff_until;
+static char fifo_line[256];
+static int fifo_line_len;
+
+static long long now_ms (void) {
+  struct timespec ts;
+  clock_gettime (CLOCK_MONOTONIC, &ts);
+  return (long long) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void log_event (const char *fmt, ...) {
+  char datestr[80], msg[400], line[500];
+  time_t ltime = time (NULL);
+  va_list ap;
+
+  strftime (datestr, sizeof (datestr), "%F %H:%M:%S", localtime (&ltime));
+  va_start (ap, fmt);
+  vsnprintf (msg, sizeof (msg), fmt, ap);
+  va_end (ap);
+  snprintf (line, sizeof (line), "%s: %s", datestr, msg);
+  log_line (log_path, line);
+}
+
+static void hexstr (char *out, size_t size, const unsigned char *f, int n) {
+  int i;
+  size_t pos = 0;
+  out[0] = 0;
+  for (i = 0; i < n && pos + 4 < size; i++) {
+    pos += snprintf (out + pos, size - pos, i ? " %02x" : "%02x", f[i]);
+  }
+}
+
+static void enqueue_line (char *s) {
+  unsigned char f[QFRAME];
+  int n = 0;
+  char *p = s, *end;
+
+  for (;;) {
+    while (*p == ' ' || *p == '\t' || *p == '\r') p++;
+    if (!*p || *p == '#') break;
+    long v = strtol (p, &end, 16);
+    if (end == p || v < 0 || v > 255 || n >= QFRAME - 1) {
+      log_event ("SENDERR bad line: %.60s", s);
+      return;
+    }
+    f[n++] = (unsigned char) v;
+    p = end;
+  }
+  if (n == 0) return;                       // empty line or comment
+  if (n < 3 || f[0] != 0x00 || f[1] == 0x00) {
+    log_event ("SENDERR bad frame: %.60s", s);
+    return;
+  }
+#ifdef PROTO_CRC
+  f[n] = crc8 (f + 1, n - 1);
+  n++;
+#endif
+  if (n != frame_len (f[1])) {
+    log_event ("SENDERR C%02x: %d bytes, expected %d", f[1], n, frame_len (f[1]));
+    return;
+  }
+  if (q_count == QLEN) {
+    log_event ("SENDERR queue full");
+    return;
+  }
+  int t = (q_head + q_count) % QLEN;
+  memcpy (q_buf[t], f, n);
+  q_len[t] = n;
+  q_count++;
+}
+
+static void read_fifo (void) {
+  char chunk[256];
+  int r, i;
+
+  while ((r = read (fifo_fd, chunk, sizeof (chunk))) > 0) {
+    for (i = 0; i < r; i++) {
+      if (chunk[i] == '\n') {
+        fifo_line[fifo_line_len] = 0;
+        enqueue_line (fifo_line);
+        fifo_line_len = 0;
+      } else if (fifo_line_len < (int) sizeof (fifo_line) - 1) {
+        fifo_line[fifo_line_len++] = chunk[i];
+      }
+    }
+  }
+}
+
+static void q_pop (void) {
+  q_head = (q_head + 1) % QLEN;
+  q_count--;
+  q_tries = 0;
+  echo_deadline = 0;
+}
+
+// a complete frame was received: is it the echo of the frame being sent?
+static void check_echo (const unsigned char *f, int n) {
+  if (echo_deadline && n == q_len[q_head] && !memcmp (f, q_buf[q_head], n)) {
+    q_pop ();
+  }
+}
+
+static void send_tick (long long t) {
+  if (echo_deadline && t >= echo_deadline) {      // no correct echo
+    echo_deadline = 0;
+    if (q_tries >= SEND_TRIES) {
+      char h[QFRAME * 3 + 1];
+      hexstr (h, sizeof (h), q_buf[q_head], q_len[q_head]);
+      log_event ("SENDFAIL %s", h);
+      q_pop ();
+    } else {
+      backoff_until = t + 10 + rand () % 40;
+    }
+  }
+  if (q_count && !echo_deadline && t >= backoff_until && t - last_rx_ms >= CS_MS) {
+    if (write (fd, q_buf[q_head], q_len[q_head]) != q_len[q_head]) {
+      fail ("unable to write to tty");
+    }
+    q_tries++;
+    echo_deadline = t + ECHO_MS;
+  }
+}
+
+/*
+ * Wait for a start byte (other bytes between frames are dropped). With -q
+ * the FIFO is read meanwhile and queued frames are sent on a silent bus.
+ */
+static void wait_start (unsigned char *b) {
+  fd_set fds;
+  struct timeval tv;
+  int r, maxfd;
+  long long t, due;
+
+  for (;;) {
+    t = now_ms ();
+    if (fifo_fd >= 0) {
+      send_tick (t);
+    }
+    due = -1;
+    if (echo_deadline) {
+      due = echo_deadline;
+    } else if (q_count) {
+      due = last_rx_ms + CS_MS > backoff_until ? last_rx_ms + CS_MS : backoff_until;
+    }
+    FD_ZERO (&fds);
+    FD_SET (fd, &fds);
+    maxfd = fd;
+    if (fifo_fd >= 0) {
+      FD_SET (fifo_fd, &fds);
+      if (fifo_fd > maxfd) maxfd = fifo_fd;
+    }
+    if (due >= 0) {
+      long long ms = due > t ? due - t : 0;
+      tv.tv_sec = ms / 1000;
+      tv.tv_usec = (ms % 1000) * 1000;
+    }
+    r = select (maxfd + 1, &fds, NULL, NULL, due >= 0 ? &tv : NULL);
+    if (r < 0) {
+      if (errno == EINTR) continue;
+      fail ("select failed");
+    }
+    if (r == 0) continue;
+    if (fifo_fd >= 0 && FD_ISSET (fifo_fd, &fds)) {
+      read_fifo ();
+    }
+    if (FD_ISSET (fd, &fds)) {
+      r = read (fd, b, 1);
+      if (r == 1) {
+        last_rx_ms = now_ms ();
+        if (*b == 0x00) return;
+        continue;
+      }
+      if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+      if (r == 0) {
+        fprintf (stderr, "end of input\n");
+        unlink (lock);
+        exit (0);
+      }
+      fail ("unable to read from tty");
+    }
+  }
+}
+
 
 int main (int argc, char **argv) {
 
@@ -233,6 +446,7 @@ int main (int argc, char **argv) {
   unsigned char buf[LINELEN];
   char device[LINELEN] = DEFTTY;
   char logf[LINELEN] = DEFLOG;
+  char fifo[LINELEN] = "";
   char proc[21];
   int pid;
   FILE *lockfile;
@@ -253,8 +467,11 @@ int main (int argc, char **argv) {
     program = ++s;
   }
 
-  while ((c = getopt (argc, argv, "f:l:tsV")) != -1) {
+  while ((c = getopt (argc, argv, "f:l:q:tsV")) != -1) {
     switch (c) {
+      case 'q':
+        snprintf (fifo, sizeof (fifo), "%s", optarg);
+        break;
       case 'f':
         snprintf (device, sizeof (device), "%s", optarg);
         break;
@@ -275,6 +492,7 @@ int main (int argc, char **argv) {
     }
   }
 
+  log_path = logf;
   if (use_syslog) {
     openlog (program, LOG_PID, LOG_LOCAL5);
   } else {
@@ -333,7 +551,7 @@ int main (int argc, char **argv) {
   fclose (lockfile);
 
   // open the serial device
-  if ((fd = open (device, O_RDONLY | O_NDELAY)) == -1) {
+  if ((fd = open (device, (fifo[0] ? O_RDWR : O_RDONLY) | O_NDELAY)) == -1) {
     if (use_syslog) {
       syslog (LOG_ERR, "cannot open %s", device);
     }
@@ -342,7 +560,28 @@ int main (int argc, char **argv) {
     unlink (lock);
     exit (1);
   }
-  fcntl (fd, F_SETFL, O_RDONLY);
+  fcntl (fd, F_SETFL, 0);           // blocking again (clears O_NDELAY)
+
+  if (fifo[0]) {
+    struct stat st;
+    if (mkfifo (fifo, 0600) == -1 && errno != EEXIST) {
+      perror ("mkfifo");
+      unlink (lock);
+      exit (1);
+    }
+    if (stat (fifo, &st) == -1 || !S_ISFIFO (st.st_mode)) {
+      fprintf (stderr, "%s is not a fifo\n", fifo);
+      unlink (lock);
+      exit (1);
+    }
+    // read and write: the fifo never reports end of file when writers close
+    if ((fifo_fd = open (fifo, O_RDWR | O_NONBLOCK)) == -1) {
+      perror ("open fifo");
+      unlink (lock);
+      exit (1);
+    }
+    srand ((unsigned) getpid ());
+  }
   if (use_syslog) {
     syslog (LOG_INFO, "startup, logging from %s into %s\n", device, logf);
   } else {
@@ -363,6 +602,9 @@ int main (int argc, char **argv) {
     term.c_cc[VMIN] = 1; // read ONE character
     term.c_cc[VTIME] = 5; //read timeout 5/10 sec
     term.c_cflag = DEFBPS|CS8|CREAD|CLOCAL|CRTSCTS;
+    if (fifo[0]) {
+      term.c_cflag &= ~CRTSCTS;     // sending: no RTS/CTS handshake on RS485
+    }
     term.c_iflag = IGNBRK;
     term.c_oflag = 0;
     term.c_lflag = 0;
@@ -387,10 +629,8 @@ int main (int argc, char **argv) {
     int len, n;
     unsigned char b;
 
-    // wait for the start byte
-    do {
-      read_byte (&b, -1);
-    } while (b != 0x00);
+    // wait for the start byte (and send queued frames meanwhile)
+    wait_start (&b);
     buf[0] = 0x00;
 
     // command byte; further start bytes are skipped (00 00 CMD ID)
@@ -413,6 +653,7 @@ int main (int argc, char **argv) {
       printf ("incomplete frame (%d of %d bytes) dropped\n", n, len);
       continue;
     }
+    check_echo (buf, len);
 
     unsigned char device = *(buf + 2);
     unsigned char input = *(buf + 1) & 0x0f;

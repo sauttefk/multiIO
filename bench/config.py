@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""Konfigurations-EEPROM eines multiIO-Moduls ueber RS485 lesen und schreiben.
+"""Konfigurations-EEPROM eines multiIO-Moduls über RS485 lesen und schreiben.
 
 Protokoll (Firmware ab Branch config-bus):
   lesen     00 0C ID blk crc             -> 00 0D ID blk d0..d15 crc
   schreiben 00 0E ID blk d0..d15 crc     -> 00 0D ID blk d0..d15 crc  (Block, wie gespeichert)
-  blk = 0..15 (EEPROM-Adresse blk*16), crc = Frame-CRC (CRC8 Dallas/Maxim ueber CMD, ID,
+  blk = 0..15 (EEPROM-Adresse blk*16), crc = Frame-CRC (CRC8 Dallas/Maxim über CMD, ID,
   blk, d0..d15), wie bei jedem Frame.
-  Die Bytes 0..2 (Geraete-ID, gesicherte Ausgaenge) schreibt die Firmware nie.
+  Die Bytes 0..2 (Geräte-ID, gesicherte Ausgänge) schreibt die Firmware nie.
   Bei aktiver Tabelle (Byte 3 != 0) nimmt die Firmware nur Block 0 mit Byte 3 = 0 an.
   Nach jedem angenommenen Schreibblock schaltet das Modul die Motor- und Richtungs-
-  ausgaenge von Jalousie, Markise und Fenster aus (alte und neue Tabelle).
+  ausgänge von Jalousie, Markise und Fenster aus (alte und neue Tabelle).
 
-Schreibreihenfolge von `write`, damit ein Abbruch keine halbe Tabelle aktiv laesst:
-  1. Block 0 mit Byte 3 = 0 schreiben: Tabelle leer, das Modul fuehrt keine Aktionen aus.
-  2. Die uebrigen geaenderten Bloecke schreiben, jeden pruefen.
+Schreibreihenfolge von `write`, damit ein Abbruch keine halbe Tabelle aktiv lässt:
+  1. Block 0 mit Byte 3 = 0 schreiben: Tabelle leer, das Modul führt keine Aktionen aus.
+  2. Die übrigen geänderten Blöcke schreiben, jeden prüfen.
   3. Block 0 mit dem echten Byte 3 schreiben: neue Tabelle aktiv.
-  4. Alles zuruecklesen und vergleichen.
-Bricht die Uebertragung ab, bleibt die Tabelle leer (Modul tut nichts), nie gemischt.
+  4. Alles zurücklesen und vergleichen.
+Bricht die Übertragung ab, bleibt die Tabelle leer (Modul tut nichts), nie gemischt.
 
-Voraussetzung: Alle Module am Bus haben diese Firmware. Aeltere Firmware ueberspringt
-die Nutzdaten nicht und kann Bytefolgen darin als Kommandos ausfuehren.
+Voraussetzung: Alle Module am Bus haben diese Firmware. Ältere Firmware überspringt
+die Nutzdaten nicht und kann Bytefolgen darin als Kommandos ausführen.
 
 Aufruf:
   config.py read  ID [-o datei.bin]          ganzes EEPROM lesen (hexdump oder Datei)
@@ -44,12 +44,12 @@ class ConfigError(Exception):
 
 
 class ImageRejected(ConfigError):
-    """Abbild vor dem Schreiben abgelehnt; am Modul wurde nichts veraendert."""
+    """Abbild vor dem Schreiben abgelehnt; am Modul wurde nichts verändert."""
 
 
 def _answer(dev, blk, r):
     if len(r) != 21 or r[:4] != bytes([0x00, CGACK, dev, blk]):
-        raise ConfigError("Block %d: Antwort unvollstaendig oder falsch: %s" % (blk, r.hex(" ")))
+        raise ConfigError("Block %d: Antwort unvollständig oder falsch: %s" % (blk, r.hex(" ")))
     data, crc = r[4:20], r[20]
     if crc8(r[1:20]) != crc:
         raise ConfigError("Block %d: CRC der Antwort falsch" % blk)
@@ -60,7 +60,7 @@ def read_block(bus, dev, blk, tries=3):
     for i in range(tries):
         try:
             return _answer(dev, blk, bus.xfer([0x00, CGET, dev, blk], 21, 0.3))
-        except (ConfigError, RuntimeError) as e:   # RuntimeError: Echo gestoert (Kollision)
+        except (ConfigError, RuntimeError) as e:   # RuntimeError: Echo gestört (Kollision)
             if i == tries - 1:
                 raise ConfigError(str(e))
             time.sleep(0.05)
@@ -70,7 +70,7 @@ def write_block(bus, dev, blk, data, tries=3):
     """Block schreiben; liefert den gespeicherten Block. Fehler, wenn er abweicht."""
     data = bytes(data)
     assert len(data) == 16
-    frame = bytes([0x00, CSET, dev, blk]) + data       # xfer haengt die CRC an
+    frame = bytes([0x00, CSET, dev, blk]) + data       # xfer hängt die CRC an
     lo = PROTECTED if blk == 0 else 0
     for i in range(tries):
         try:
@@ -78,7 +78,7 @@ def write_block(bus, dev, blk, data, tries=3):
             if got[lo:] != data[lo:]:
                 raise ConfigError("Block %d: gespeichert %s, erwartet %s" % (blk, got.hex(), data.hex()))
             return got
-        except (ConfigError, RuntimeError) as e:   # RuntimeError: Echo gestoert (Kollision)
+        except (ConfigError, RuntimeError) as e:   # RuntimeError: Echo gestört (Kollision)
             if i == tries - 1:
                 raise ConfigError(str(e))
             time.sleep(0.05)
@@ -89,7 +89,7 @@ def read_all(bus, dev):
 
 
 def load_image(path):
-    """256-Byte-EEPROM-Abbild aus einer gpasm-Hexdatei (0x2100..) oder einer Binaerdatei."""
+    """256-Byte-EEPROM-Abbild aus einer gpasm-Hexdatei (0x2100..) oder einer Binärdatei."""
     if not path.lower().endswith(".hex"):
         img = open(path, "rb").read()
         if len(img) != 256:
@@ -113,9 +113,9 @@ def load_image(path):
     return bytes(img)
 
 
-# Eintragslaengen je Modus wie numParameter in src/dispatch.asm; 0 = ungueltig
-LEN_NOPRESC = [0, 4, 2, 2, 4, 4, 4, 0, 5, 6, 5, 0, 0, 6, 6, 6]
-LEN_PRESC = [0, 4, 2, 2, 5, 5, 5, 0, 5, 6, 5, 0, 0, 6, 6, 6]
+# Eintragslängen je Modus wie numParameter in src/dispatch.asm; 0 = ungültig
+LEN_NOPRESC = [0, 4, 2, 2, 4, 4, 4, 0, 5, 6, 6, 0, 0, 6, 6, 6]
+LEN_PRESC = [0, 4, 2, 2, 5, 5, 5, 0, 5, 6, 6, 0, 0, 6, 6, 6]
 
 
 def check_table(img):
@@ -130,7 +130,7 @@ def check_table(img):
             break
         n = (LEN_PRESC if m & 0xF0 else LEN_NOPRESC)[m & 0x0F]
         if n == 0:
-            problems.append("Adresse %d: Modusbyte %02x ist ungueltig (Firmware wertet ab hier nichts aus)" % (p, m))
+            problems.append("Adresse %d: Modusbyte %02x ist ungültig (Firmware wertet ab hier nichts aus)" % (p, m))
             break
         p += n
     return problems
@@ -181,9 +181,9 @@ def write_image(bus, dev, new, log=print, force=False):
     cur = read_all(bus, dev)
     todo = changed_blocks(cur, new)
     if not todo:
-        log("keine Aenderung")
+        log("keine Änderung")
         return cur
-    log("zu schreiben: Bloecke %s" % todo)
+    log("zu schreiben: Blöcke %s" % todo)
     blk0 = bytearray(cur[:16])
     blk0[PROTECTED:] = new[PROTECTED:16]
     others = [b for b in todo if b != 0]
@@ -201,8 +201,8 @@ def write_image(bus, dev, new, log=print, force=False):
     final = read_all(bus, dev)
     left = changed_blocks(final, new)
     if left:
-        raise ConfigError("nach dem Schreiben weichen Bloecke %s ab" % left)
-    log("zurueckgelesen: identisch")
+        raise ConfigError("nach dem Schreiben weichen Blöcke %s ab" % left)
+    log("zurückgelesen: identisch")
     return final
 
 
@@ -218,7 +218,7 @@ def main():
     ap.add_argument("image", nargs="?")
     ap.add_argument("-o", "--out")
     ap.add_argument("--port", default="/dev/ttyUSB0")
-    ap.add_argument("--force", action="store_true", help="auch ein Abbild schreiben, das die Tabellenpruefung beanstandet")
+    ap.add_argument("--force", action="store_true", help="auch ein Abbild schreiben, das die Tabellenprüfung beanstandet")
     args = ap.parse_args()
     check_host_temp(70)
     bus = Bus(args.port)
@@ -239,7 +239,7 @@ def main():
                 for w in table_warnings(new):
                     print("Hinweis: %s" % w)
                 d = changed_blocks(read_all(bus, args.id), new)
-                print("abweichende Bloecke: %s" % (d or "keine"))
+                print("abweichende Blöcke: %s" % (d or "keine"))
                 sys.exit(1 if d else 0)
             write_image(bus, args.id, new, force=args.force)
     except ConfigError as e:

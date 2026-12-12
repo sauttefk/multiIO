@@ -1,0 +1,206 @@
+--- homecontrol.pl.orig
++++ homecontrol.pl
+@@ -1,13 +1,12 @@
+ #!/usr/bin/perl -w
+ $|++;
+ 
+-use Device::SerialPort;
+-use Symbol;
+ use DateTime;
+ use DateTime::Event::Sunrise;
+ 
+ my ($mode, $delay) = @ARGV;
+ my $sda = 999;
++my $deadline = time() + 6 * 3600;     # waiting for darkness ends after 6 hours
+ 
+ select(undef, undef, undef, rand($delay)) if(defined($delay) && $delay > 0);
+ 
+@@ -25,6 +24,9 @@
+   print "temperature: $ste\nsun-south:   $sss\nsun-west:    $ssw\nsun-east:    $sse\nobscurity:   $sob\ndarkness:    $sda\nwind:        $swi\nrain:        $sra\nnighttime:   $nighttime\n";
+   if ($nighttime == 1 && $sda < 15 ) { # auf dunkelheit warten
+     $mode = 11;
++  } elsif (time() > $deadline) {      # Wetterstation meldet nie dunkel: aufgeben
++    print "no darkness within 6 hours, giving up\n";
++    last;
+   } else {
+     select(undef, undef, undef, 5);
+   }
+@@ -33,108 +35,104 @@
+ # exit if there is nothing to do
+ exit unless (defined ($mode));
+ 
+-# open serial port
+-my $serial = gensym();
+-#my $port = tie(*$serial, "Device::SerialPort", "/dev/ttyUSB1");
+-my $port = tie(*$serial, "Device::SerialPort", "/dev/ttyHomecontrol");
+-die "can't open port: $!" unless $port;
+-$port->datatype('raw');
+-$port->baudrate(38400);
+-$port->databits(8);
+-$port->parity("none");
+-$port->stopbits(1);
+-$port->handshake("none");
+-$port->write_settings();
+-$port->purge_all();
++# frames go to the bus through hcLogger (option -q): it sends them when the
++# bus is silent, checks the echo, repeats on a collision and adds the CRC
++use Fcntl;
++my $FIFO = "/run/hcLogger.fifo";
++sysopen(my $fifo, $FIFO, O_WRONLY | O_NONBLOCK) or die "can't open $FIFO (hcLogger running with -q?): $!";
++sub send_frame {
++  my $line = join(" ", map { sprintf("%02x", $_) } @_) . "\n";
++  syswrite($fifo, $line) == length($line) or die "can't write $FIFO: $!";
++}
+ 
+ if($mode == 0) {
+ #  print "blinds down\n";
+-#  printf $serial "%c%c%c", 0x00, 0x17, 0x09;
++#  send_frame(0x00, 0x17, 0x09);
+ #  select(undef, undef, undef, 0.5);
+-#  printf $serial "%c%c%c", 0x00, 0x27, 0x09;
+-  printf $serial "%c%c%c", 0x00, 0x7f, 0x02;
+-  printf $serial "%c%c%c", 0x00, 0x7f, 0x02;
++#  send_frame(0x00, 0x27, 0x09);
++  send_frame(0x00, 0x7f, 0x02);
++  send_frame(0x00, 0x7f, 0x02);
+ } elsif($mode == 1) {
+ #  print "blinds up\n";
+-#  printf $serial "%c%c%c", 0x00, 0x16, 0x09;
++#  send_frame(0x00, 0x16, 0x09);
+ #  select(undef, undef, undef, 0.5);
+-#  printf $serial "%c%c%c", 0x00, 0x26, 0x09;
+-  printf $serial "%c%c%c", 0x00, 0x5f, 0x02;
+-  printf $serial "%c%c%c", 0x00, 0x5f, 0x02;
++#  send_frame(0x00, 0x26, 0x09);
++  send_frame(0x00, 0x5f, 0x02);
++  send_frame(0x00, 0x5f, 0x02);
+ } elsif($mode == 2) {
+ #  print "lamp off\n";
+-  printf $serial "%c%c%c", 0x00, 0x80, 0x03;
+-  printf $serial "%c%c%c", 0x00, 0x80, 0x03;
++  send_frame(0x00, 0x80, 0x03);
++  send_frame(0x00, 0x80, 0x03);
+ } elsif($mode == 3) {
+ #  print "lamp on\n";
+-  printf $serial "%c%c%c", 0x00, 0x90, 0x03;
+-  printf $serial "%c%c%c", 0x00, 0x90, 0x03;
++  send_frame(0x00, 0x90, 0x03);
++  send_frame(0x00, 0x90, 0x03);
+ } elsif($mode == 4) {
+ #  print "lamp off\n";
+-  printf $serial "%c%c%c", 0x00, 0x8a, 0x03;
+-  printf $serial "%c%c%c", 0x00, 0x8a, 0x03;
++  send_frame(0x00, 0x8a, 0x03);
++  send_frame(0x00, 0x8a, 0x03);
+ } elsif($mode == 5) {
+ #  print "lamp on\n";
+-  printf $serial "%c%c%c", 0x00, 0x9a, 0x03;
+-  printf $serial "%c%c%c", 0x00, 0x9a, 0x03;
++  send_frame(0x00, 0x9a, 0x03);
++  send_frame(0x00, 0x9a, 0x03);
+ } elsif($mode == 21) {
+ #  print "blinds down kind3\n";
+-  printf $serial "%c%c%c", 0x00, 0x64, 0x0d;
+-  printf $serial "%c%c%c", 0x00, 0x66, 0x0d;
++  send_frame(0x00, 0x64, 0x0d);
++  send_frame(0x00, 0x66, 0x0d);
+ } elsif($mode == 22) {
+ #  print "blinds up kind3\n";
+-  printf $serial "%c%c%c", 0x00, 0x44, 0x0d;
+-  printf $serial "%c%c%c", 0x00, 0x46, 0x0d;
++  send_frame(0x00, 0x44, 0x0d);
++  send_frame(0x00, 0x46, 0x0d);
+ } elsif($mode == 11) {
+ #  print "blinds down\n";
+-  printf $serial "%c%c%c", 0x00, 0x7f, 0x02;
+-  printf $serial "%c%c%c", 0x00, 0x7f, 0x02;
++  send_frame(0x00, 0x7f, 0x02);
++  send_frame(0x00, 0x7f, 0x02);
+   select(undef, undef, undef, rand(30));
+ #  print "lamp small on\n";
+-  printf $serial "%c%c%c", 0x00, 0x90, 0x03;
+-  printf $serial "%c%c%c", 0x00, 0x90, 0x03;
++  send_frame(0x00, 0x90, 0x03);
++  send_frame(0x00, 0x90, 0x03);
+ } elsif($mode == 41) {
+ #  print "blinds down all except eltern\n";
+-  printf $serial "%c%c%c", 0x00, 0x6c, 0x09;	# Küche	Ost
+-  printf $serial "%c%c%c", 0x00, 0x6e, 0x09;	# Küche	Süd
+-  printf $serial "%c%c%c", 0x00, 0x64, 0x0a;	# Essen Süd
+-  printf $serial "%c%c%c", 0x00, 0x66, 0x0a;	# Essen SW
+-  printf $serial "%c%c%c", 0x00, 0x68, 0x0a;	# Essen NW
+-  printf $serial "%c%c%c", 0x00, 0x6a, 0x0a;	# Wohnen SO
+-  printf $serial "%c%c%c", 0x00, 0x6c, 0x0a;	# Wohnen SW
+-  printf $serial "%c%c%c", 0x00, 0x6e, 0x0a;	# Wohnen NW
+-  printf $serial "%c%c%c", 0x00, 0x64, 0x0b;	# Wohnen Nord
+-#  printf $serial "%c%c%c", 0x00, 0x66, 0x0b;	# Elternbad
+-#  printf $serial "%c%c%c", 0x00, 0x6c, 0x0b;	# Eltern
+-  printf $serial "%c%c%c", 0x00, 0x6e, 0x0b;	# Kinderbad
+-  printf $serial "%c%c%c", 0x00, 0x64, 0x0c;	# Kind1	Ost
+-  printf $serial "%c%c%c", 0x00, 0x66, 0x0c;	# Kind1	Süd
+-  printf $serial "%c%c%c", 0x00, 0x6c, 0x0c;	# Kind2	Süd
+-  printf $serial "%c%c%c", 0x00, 0x6e, 0x0c;	# Kind2	West
+-  printf $serial "%c%c%c", 0x00, 0x64, 0x0d;	# Kind3	Süd
+-  printf $serial "%c%c%c", 0x00, 0x66, 0x0d;	# Kind3	West
++  send_frame(0x00, 0x6c, 0x09);	# Küche	Ost
++  send_frame(0x00, 0x6e, 0x09);	# Küche	Süd
++  send_frame(0x00, 0x64, 0x0a);	# Essen Süd
++  send_frame(0x00, 0x66, 0x0a);	# Essen SW
++  send_frame(0x00, 0x68, 0x0a);	# Essen NW
++  send_frame(0x00, 0x6a, 0x0a);	# Wohnen SO
++  send_frame(0x00, 0x6c, 0x0a);	# Wohnen SW
++  send_frame(0x00, 0x6e, 0x0a);	# Wohnen NW
++  send_frame(0x00, 0x64, 0x0b);	# Wohnen Nord
++#  send_frame(0x00, 0x66, 0x0b);	# Elternbad
++#  send_frame(0x00, 0x6c, 0x0b);	# Eltern
++  send_frame(0x00, 0x6e, 0x0b);	# Kinderbad
++  send_frame(0x00, 0x64, 0x0c);	# Kind1	Ost
++  send_frame(0x00, 0x66, 0x0c);	# Kind1	Süd
++  send_frame(0x00, 0x6c, 0x0c);	# Kind2	Süd
++  send_frame(0x00, 0x6e, 0x0c);	# Kind2	West
++  send_frame(0x00, 0x64, 0x0d);	# Kind3	Süd
++  send_frame(0x00, 0x66, 0x0d);	# Kind3	West
+ } elsif($mode == 42) {
+   print "blinds up all except eltern\n";
+-  printf $serial "%c%c%c", 0x00, 0x4c, 0x09;	# Küche	Ost
+-  printf $serial "%c%c%c", 0x00, 0x4e, 0x09;	# Küche	Süd
+-  printf $serial "%c%c%c", 0x00, 0x44, 0x0a;	# Essen Süd
+-  printf $serial "%c%c%c", 0x00, 0x46, 0x0a;	# Essen SW
+-  printf $serial "%c%c%c", 0x00, 0x48, 0x0a;	# Essen NW
+-  printf $serial "%c%c%c", 0x00, 0x4a, 0x0a;	# Wohnen SO
+-  printf $serial "%c%c%c", 0x00, 0x4c, 0x0a;	# Wohnen SW
+-  printf $serial "%c%c%c", 0x00, 0x4e, 0x0a;	# Wohnen NW
+-  printf $serial "%c%c%c", 0x00, 0x44, 0x0b;	# Wohnen Nord
+-#  printf $serial "%c%c%c", 0x00, 0x46, 0x0b;	# Elternbad
+-#  printf $serial "%c%c%c", 0x00, 0x4c, 0x0b;	# Eltern
+-  printf $serial "%c%c%c", 0x00, 0x4e, 0x0b;	# Kinderbad
+-  printf $serial "%c%c%c", 0x00, 0x44, 0x0c;	# Kind1	Ost
+-  printf $serial "%c%c%c", 0x00, 0x46, 0x0c;	# Kind1	Süd
+-  printf $serial "%c%c%c", 0x00, 0x4c, 0x0c;	# Kind2	Süd
+-  printf $serial "%c%c%c", 0x00, 0x4e, 0x0c;	# Kind2	West
+-  printf $serial "%c%c%c", 0x00, 0x44, 0x0d;	# Kind3	Süd
+-  printf $serial "%c%c%c", 0x00, 0x46, 0x0d;	# Kind3	West
++  send_frame(0x00, 0x4c, 0x09);	# Küche	Ost
++  send_frame(0x00, 0x4e, 0x09);	# Küche	Süd
++  send_frame(0x00, 0x44, 0x0a);	# Essen Süd
++  send_frame(0x00, 0x46, 0x0a);	# Essen SW
++  send_frame(0x00, 0x48, 0x0a);	# Essen NW
++  send_frame(0x00, 0x4a, 0x0a);	# Wohnen SO
++  send_frame(0x00, 0x4c, 0x0a);	# Wohnen SW
++  send_frame(0x00, 0x4e, 0x0a);	# Wohnen NW
++  send_frame(0x00, 0x44, 0x0b);	# Wohnen Nord
++#  send_frame(0x00, 0x46, 0x0b);	# Elternbad
++#  send_frame(0x00, 0x4c, 0x0b);	# Eltern
++  send_frame(0x00, 0x4e, 0x0b);	# Kinderbad
++  send_frame(0x00, 0x44, 0x0c);	# Kind1	Ost
++  send_frame(0x00, 0x46, 0x0c);	# Kind1	Süd
++  send_frame(0x00, 0x4c, 0x0c);	# Kind2	Süd
++  send_frame(0x00, 0x4e, 0x0c);	# Kind2	West
++  send_frame(0x00, 0x44, 0x0d);	# Kind3	Süd
++  send_frame(0x00, 0x46, 0x0d);	# Kind3	West
+ } elsif($mode == 44) {
+   printf "sonnensegel zu\n";
+-  printf $serial "%c%c%c", 0x00, 0x4c, 0x0d;	# sonnensegel zu
++  send_frame(0x00, 0x4c, 0x0d);	# sonnensegel zu
+ }
+ select(undef, undef, undef, 0.1);

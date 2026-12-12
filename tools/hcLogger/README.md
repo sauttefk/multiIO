@@ -39,9 +39,40 @@ gcc -O2 -DHAVE_TERMIOS -DLOCKPATH=\"/tmp/hclock\" -o /tmp/hc1 hcLogger.c
 gcc -O2 -DHAVE_TERMIOS -DLOCKPATH=\"/tmp/hclock\" -DPROTO_V2 -o /tmp/hc2 hcLogger.c
 gcc -O2 -DHAVE_TERMIOS -DLOCKPATH=\"/tmp/hclock\" -DPROTO_CRC -o /tmp/hc3 hcLogger.c
 python3 test_hclogger.py /tmp/hc1 /tmp/hc2 /tmp/hc3
+python3 test_send.py /tmp/hc1 /tmp/hc3      # Sendeweg -q an einem Pseudo-Terminal
 ```
 
 `-f` mit einer Datei oder FIFO statt eines tty spielt einen Bytestrom ab (für Tests).
+
+## Senden über den Logger (`-q FIFO`)
+
+Mit `-q /run/hcLogger.fifo` legt der Logger eine FIFO an und ist der einzige Prozess, der
+auf die Schnittstelle schreibt. Andere Programme schreiben je Frame eine Zeile hex ohne
+CRC hinein, z. B. `echo "00 7F 02" > /run/hcLogger.fifo`.
+
+- Gesendet wird ein Frame nach dem anderen, erst nach 20 ms Ruhe auf dem Bus.
+- Mit `-DPROTO_CRC` hängt der Logger die CRC an; die Absender bleiben beim Umstieg gleich.
+- Das Frame muss binnen 150 ms unverändert als Echo zurückkommen (der FTDI-Adapter im Haus
+  liefert das Echo: die Abendbefehle `00 7F 02` stehen im Log). Sonst sendet er nach 10–50 ms
+  Zufallspause erneut, höchstens 5-mal, dann `SENDFAIL <bytes>` im Log.
+- Falsche Zeilen (kein Hex, kein `00` am Anfang, Länge passt nicht zum Kommando) werden nicht
+  gesendet und als `SENDERR …` protokolliert. Warteschlange: 128 Frames.
+- Mit `-q` schaltet der Logger RTS/CTS ab (wie bisher `homecontrol.pl` mit `handshake none`).
+
+`homecontrol-fifo.patch` stellt `/root/homecontrol.pl` darauf um (das Skript selbst liegt
+bewusst nicht im Repo):
+- Frames gehen über die FIFO statt über `Device::SerialPort`; läuft der Logger nicht mit
+  `-q`, bricht das Skript mit Fehlermeldung ab, statt still nichts zu senden.
+- Das Warten auf Dunkelheit (16:30-Lauf) endet nach 6 Stunden. Vorher lief das Skript
+  endlos, wenn die Wetterstation nie „dunkel“ meldet, und jeden Tag kam ein Prozess hinzu.
+
+Einspielen (nicht ausgeführt, nur mit Freigabe), geht mit der jetzigen Firmware:
+1. Logger mit `-q` bauen und installieren wie unten; in `/etc/init.d/hcLogger` die Startzeile
+   ergänzen: `--exec $DAEMON -b -m -- -q /run/hcLogger.fifo`.
+2. `cp /root/homecontrol.pl /root/homecontrol.pl.$(date +%F)`,
+   `patch /root/homecontrol.pl < homecontrol-fifo.patch`.
+3. Prüfen: `/root/homecontrol.pl 3`, dann `/root/homecontrol.pl 2` (`00 90 03` / `00 80 03`,
+   Lampe an und aus) und im Log die Echos ohne `SENDFAIL` sehen.
 
 ## Einspielen auf hal9000
 

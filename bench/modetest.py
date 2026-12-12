@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Bench-Test der Aktionstabellen 0x4f/0x4e ueber den RS485-Bus.
+"""Bench-Test der Aktionstabellen 0x4f/0x4e über den RS485-Bus.
 
 Aufbau: zwei multiIO-Module am Bus, Modul A mit Tabelle 0x4f, Modul B mit 0x4e,
 beide 38400 Baud. Der Host sendet Flanken-Nachrichten (00 1Y 4f / 00 2Y 4f) im
-Namen von 0x4f, als waeren die Eingaenge von Modul A betaetigt worden, und liest
+Namen von 0x4f, als wären die Eingänge von Modul A betätigt worden, und liest
 danach die Ausgangsregister beider Module (00 07 ID -> 00 08 ID lo hi).
 
-Geprueft wird nur die Registerebene: Die Ausgangstreiber und der Eingangspfad
-(Optokoppler, eigene Flanken-Nachricht, Echo) werden nicht beruehrt.
+Geprüft wird nur die Registerebene: Die Ausgangstreiber und der Eingangspfad
+(Optokoppler, eigene Flanken-Nachricht, Echo) werden nicht berührt.
 
 Erwartungswerte sind aus src/functions.asm und der Tabelle in src/parameter.asm
-abgeleitet. Zeitbasis: 1-ms-Tick, Verzoegerung = Wert << (Vorteiler + 4).
-Die Module muessen frisch eingeschaltet sein (alle Ausgaenge 0).
+abgeleitet. Zeitbasis: 1-ms-Tick, Verzögerung = Wert << (Vorteiler + 4).
+Die Module müssen frisch eingeschaltet sein (alle Ausgänge 0).
 
 Aufruf:  modetest.py [--port /dev/ttyUSB0] [--quick]
-  --quick  ueberspringt die Langzeitpruefung (T3 = 66 s bei Jalousie/Fenster/Markise)
+  --quick  überspringt die Langzeitprüfung (T3 = 66 s bei Jalousie/Fenster/Markise)
 """
 import argparse
 import sys
@@ -24,11 +24,11 @@ import serial
 
 DEV_A, DEV_B = 0x4F, 0x4E
 THERMAL = "/sys/class/thermal/thermal_zone0/temp"
-TEMP_ABORT_C = 80       # Test abbrechen, wenn der Host waehrend des Laufs so heiss wird
+TEMP_ABORT_C = 80       # Test abbrechen, wenn der Host während des Laufs so heiß wird
 
 
 def host_temp():
-    """CPU-Temperatur des Hosts in Grad C, oder None ausserhalb von Linux."""
+    """CPU-Temperatur des Hosts in Grad C, oder None außerhalb von Linux."""
     try:
         with open(THERMAL) as fh:
             return int(fh.read()) / 1000.0
@@ -57,7 +57,7 @@ def crc8(data, c=0):
 
 
 def fr(data):
-    """Frame mit CRC: 00 CMD ... crc, crc ueber alle Bytes ab CMD (fuehrende 00 nicht)."""
+    """Frame mit CRC: 00 CMD ... crc, crc über alle Bytes ab CMD (führende 00 nicht)."""
     data = bytes(data)
     i = 0
     while i < len(data) and data[i] == 0:
@@ -66,7 +66,7 @@ def fr(data):
 
 
 def strip_status(rx, sink=None):
-    """Vollstaendige Statusframes der Bench-Module aus einem Bytestrom entfernen."""
+    """Vollständige Statusframes der Bench-Module aus einem Bytestrom entfernen."""
     out, i = bytearray(), 0
     while i < len(rx):
         if (rx[i:i + 2] == b"\x00\x30" and i + 2 < len(rx) and rx[i + 2] in STATUS_IDS
@@ -82,7 +82,7 @@ def strip_status(rx, sink=None):
 
 
 def strip_stream(buf, sink=None):
-    """Wie strip_status, aber fuer einen laufenden Strom: (Bytes ohne Statusframes,
+    """Wie strip_status, aber für einen laufenden Strom: (Bytes ohne Statusframes,
     Rest). Der Rest ist ein am Ende angefangener Statusframe, der noch fehlt."""
     out, i = bytearray(), 0
     while i < len(buf):
@@ -101,7 +101,7 @@ def strip_stream(buf, sink=None):
 
 def status_pending(rx):
     """True, wenn rx mit einem angefangenen Statusframe (mindestens 00 30 ID) endet.
-    Kuerzere Reste (00, 00 30) zaehlen nicht: Antworten enden oft auf 00."""
+    Kürzere Reste (00, 00 30) zählen nicht: Antworten enden oft auf 00."""
     for i in range(max(0, len(rx) - STATUS_LEN + 1), len(rx) - 2):
         if rx[i:i + 2] == b"\x00\x30" and rx[i + 2] in STATUS_IDS:
             return True
@@ -115,7 +115,7 @@ class Bus:
             self.s.set_low_latency_mode(True)   # FTDI: 1 ms statt 16 ms USB-Latenz
         except (AttributeError, ValueError, OSError):
             pass
-        self.status = []        # (Zeit, ID, Eingaenge, Ausgaenge) mitgelesener Statusframes
+        self.status = []        # (Zeit, ID, Eingänge, Ausgänge) mitgelesener Statusframes
 
     def quiet(self, gap=0.015, maxwait=0.3):
         """Carrier Sense des Hosts: warten, bis `gap` s nichts empfangen wurde."""
@@ -130,9 +130,9 @@ class Bus:
         strip_status(rx, self.status)
 
     def xfer(self, frame, answer=0, timeout=0.15, tries=3, crc=True):
-        """Frame senden (mit angehaengter CRC, ausser crc=False), eigenes Echo pruefen,
+        """Frame senden (mit angehängter CRC, außer crc=False), eigenes Echo prüfen,
         bis zu `answer` Antwortbytes lesen (Antwort-CRC eingeschlossen).
-        Statusframes werden herausgefiltert; bei gestoertem Echo (Kollision) neu senden."""
+        Statusframes werden herausgefiltert; bei gestörtem Echo (Kollision) neu senden."""
         frame = fr(frame) if crc else bytes(frame)
         for i in range(tries):
             self.quiet()
@@ -149,7 +149,7 @@ class Bus:
             if body[:len(frame)] == frame:
                 return body[len(frame):want]
             if i == tries - 1:
-                raise RuntimeError("Echo fehlt oder verfaelscht: %s" % rx.hex(" "))
+                raise RuntimeError("Echo fehlt oder verfälscht: %s" % rx.hex(" "))
             time.sleep(0.01 + 0.01 * i)
 
     def outputs(self, dev):
@@ -202,16 +202,16 @@ def run(t, quick):
     t.check("Start (frisch eingeschaltet)", 0x0000, 0x0000)
 
     print("-- Passthrough: Eingang 0 -> Ausgang 0")
-    t.press(0); t.check("Eingang 0 gedrueckt", 0x0001)
+    t.press(0); t.check("Eingang 0 gedrückt", 0x0001)
     t.release(0); t.check("Eingang 0 losgelassen", 0x0000)
 
     print("-- Toggle: Eingang 3 -> Ausgang 5")
-    t.press(3); t.check("Eingang 3 gedrueckt", 0x0020)
+    t.press(3); t.check("Eingang 3 gedrückt", 0x0020)
     t.release(3); t.check("Eingang 3 losgelassen", 0x0020)
     t.tap(3); t.check("Eingang 3 erneut", 0x0000)
 
     print("-- Blinker: Eingang 2 -> Ausgang 2 (je 0,512 s an/aus); Toggle Eingang 2 -> Ausgang 4")
-    t.press(2); tp = time.time(); t.check("Eingang 2 gedrueckt", 0x0014)
+    t.press(2); tp = time.time(); t.check("Eingang 2 gedrückt", 0x0014)
     for k in range(1, 7):           # Mitte jeder Halbperiode
         t.at(tp, (k + 0.5) * 0.512)
         t.check("%.2f s gehalten (%s)" % ((k + 0.5) * 0.512, "aus" if k % 2 else "an"), 0x0010 if k % 2 else 0x0014)
@@ -224,11 +224,11 @@ def run(t, quick):
     t.at(tp, 18.5); t.check("nach 18,5 s: Ausgang 3 aus", 0x0002)
     t.at(tp, 22.5); t.check("nach 22,5 s: Ausgang 1 aus", 0x0000)
 
-    print("-- Toggle dual: Eingang 4 -> Ausgaenge 4+5 (ohne Zeit)")
+    print("-- Toggle dual: Eingang 4 -> Ausgänge 4+5 (ohne Zeit)")
     t.tap(4); t.check("Eingang 4 getippt", 0x0030)
     t.tap(4); t.check("Eingang 4 erneut", 0x0000)
 
-    print("-- Toggle dual mit Zeit: Eingang 5 -> Ausgaenge 4+5 (8,2 s)")
+    print("-- Toggle dual mit Zeit: Eingang 5 -> Ausgänge 4+5 (8,2 s)")
     t.tap(5); tp = time.time(); t.check("Eingang 5 getippt", 0x0030)
     t.at(tp, 6.5); t.check("nach 6,5 s", 0x0030)
     t.at(tp, 10.0); t.check("nach 10 s: beide aus", 0x0000)
@@ -247,31 +247,31 @@ def run(t, quick):
     t.tap(12); t.check("Eingang 12 getippt", 0x1000)
     t.tap(12); t.check("Eingang 12 erneut: aus", 0x0000)
 
-    # Jalousie, Fenster: Tippen = fahren solange gedrueckt; > 2 s halten = 0,5 s Pause,
-    # dann selbsthaltend fuer T3 = 66 s. Markise: jeder Druck startet bzw. stoppt (T3 = 66 s).
+    # Jalousie, Fenster: Tippen = fahren solange gedrückt; > 2 s halten = 0,5 s Pause,
+    # dann selbsthaltend für T3 = 66 s. Markise: jeder Druck startet bzw. stoppt (T3 = 66 s).
     # Relais-Reihenfolge Jalousie/Markise: Start = Richtung, ~96 ms, Motor;
     # Stopp = Motor aus, 160 ms Schutzpause, dann Richtung aus.
     print("-- Jalousie: Ausgang 8 = Motor, Ausgang 9 = Richtung; Eingang 9 = auf, Eingang 8 = ab")
-    t.press(9); tp = time.time(); t.at(tp, 0.2); t.check("Eingang 9 gedrueckt: auf", 0x0100)
+    t.press(9); tp = time.time(); t.at(tp, 0.2); t.check("Eingang 9 gedrückt: auf", 0x0100)
     t.release(9); t.check("losgelassen: Stopp", 0x0000)
     time.sleep(0.3)
-    t.press(8); tp = time.time(); t.check("Eingang 8 gedrueckt: erst Richtung", 0x0200)
+    t.press(8); tp = time.time(); t.check("Eingang 8 gedrückt: erst Richtung", 0x0200)
     t.at(tp, 0.2); t.check("nach 0,2 s: Motor ab", 0x0300)
     t.at(tp, 2.4); t.check("2,4 s gehalten: Pause", 0x0200)
     t.at(tp, 3.1); t.check("3,1 s gehalten: selbsthaltend", 0x0300)
-    t.release(8); t.check("losgelassen: faehrt weiter", 0x0300)
+    t.release(8); t.check("losgelassen: fährt weiter", 0x0300)
     t.tap(8); tp = time.time(); t.check("Eingang 8 erneut: Motor aus, Richtung noch", 0x0200)
     t.at(tp, 0.3); t.check("nach Schutzpause: Richtung aus", 0x0000)
     time.sleep(0.3)
 
     print("-- Fenster: Ausgang 10 = auf, Ausgang 11 = zu; Eingang 11 = auf, Eingang 10 = zu")
-    t.press(11); t.check("Eingang 11 gedrueckt: auf", 0x0400)
+    t.press(11); t.check("Eingang 11 gedrückt: auf", 0x0400)
     t.release(11); t.check("losgelassen: Stopp", 0x0000)
     time.sleep(0.7)
-    t.press(10); tp = time.time(); t.check("Eingang 10 gedrueckt: zu", 0x0800)
+    t.press(10); tp = time.time(); t.check("Eingang 10 gedrückt: zu", 0x0800)
     t.at(tp, 2.3); t.check("2,3 s gehalten: Pause", 0x0000)
     t.at(tp, 3.0); t.check("3,0 s gehalten: selbsthaltend", 0x0800)
-    t.release(10); t.check("losgelassen: faehrt weiter", 0x0800)
+    t.release(10); t.check("losgelassen: fährt weiter", 0x0800)
     t.tap(10); t.check("Eingang 10 erneut: Stopp", 0x0000)
     time.sleep(0.7)
 

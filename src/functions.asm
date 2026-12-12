@@ -767,9 +767,9 @@ fBlindA         btfsc   funcSemaphore,2 ; check for blinds up
 
 fBlindS00       btfss   rxInput,4       ; check for pressed key (positive edge)
                 goto    dispatchCont
-                btfss   funcUber,5      ; down key from the central key device of
-                goto    fBlindS00k      ; a door lock (its byte 5): ignored like a
-                movfw   paramPtr3       ; bus command while the door is open
+                btfss   funcUber,5      ; down key from a central key device of
+                goto    fBlindS00k      ; a door lock (its bytes 5, 6): ignored
+                movfw   paramPtr3       ; like a bus command while the door is open
                 movwf   FSR
                 btfss   INDF,0
                 goto    fBlindS00r      ; door closed
@@ -777,6 +777,10 @@ fBlindS00       btfss   rxInput,4       ; check for pressed key (positive edge)
                 movfw   INDF
                 xorwf   rxDevID,w
                 bz      dispatchCont    ; central key: ignored
+                incf    FSR,f
+                movfw   INDF
+                xorwf   rxDevID,w
+                bz      dispatchCont
 fBlindS00r      movfw   paramPtr2
                 movwf   FSR
 fBlindS00k      movlw   0x05            ; next state S05 (direction set)
@@ -1287,21 +1291,30 @@ fWindowS04      btfsc   rxInput,4       ; check for pressed key (positive edge)
 fDoor           ;{
 ; door lock for a blind (mode a): prescale_Mode | output (as the blind's) |
 ; input (bit 4: input active means door closed) | device1 (door module) |
-; central key device (0: none).
+; central key device | second central key device (0: none).
 ; An edge of the door input sets the door flag in the function ram of the
 ; blind's direction output (byte 0); fBlind ignores bus commands "down" and
-; down keys from the central key device (byte 1) while it is set.
+; down keys from the central key devices (bytes 1, 2) while it is set.
 ; Status frames of the door module set the flag as well (doorStatus).
                 btfss   funcUber,6      ; service mode: keep the central key
-                goto    fDoor1          ; device in byte 1 (cleared by resets)
+                goto    fDoor1          ; devices in bytes 1, 2 (cleared by resets)
+                movlw   devID2
+                addwf   paramPtr1,w
+                pcall   eeRead          ; byte 6 of the entry
+                banksel funcDevID2
+                movwf   funcDevID2
                 incf    paramPtr3,w
                 movwf   FSR
                 bankisel    functionRam
                 movfw   funcDelay       ; byte 5 of the entry
                 movwf   INDF
+                incf    FSR,f
+                movfw   funcDevID2
+                movwf   INDF
                 bcf     STATUS,IRP
                 goto    dispatchCont
-fDoor1
+fDoor1          btfsc   funcUber,5      ; matched through byte 6 (a central key
+                goto    dispatchCont    ; device): no door edge
                 movfw   paramPtr3
                 movwf   FSR
                 bankisel    functionRam

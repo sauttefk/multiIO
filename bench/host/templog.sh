@@ -1,6 +1,6 @@
 #!/bin/sh
 # Schreibt alle 30 s Temperatur, Takt und Last nach /var/lib/templog/templog.csv.
-# Liegt auf der SD-Karte (nicht im RAM-Log), damit die Werte einen Absturz ueberleben.
+# Liegt auf der SD-Karte (nicht im RAM-Log), damit die Werte einen Absturz überleben.
 D=/var/lib/templog
 F=$D/templog.csv
 mkdir -p "$D"

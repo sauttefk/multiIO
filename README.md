@@ -314,14 +314,15 @@ Jeder Ausgang kann individuell in verschiedenen Modi betrieben werden. Die Konfi
   - Endschalter-Überwachung
   - Zwischenpositionen möglich
 
-- **Mode A - Türsperre für eine Jalousie (5 Byte)**
-  - Eintrag: `0a | Ausgänge wie im Jalousie-Eintrag | Türeingang | Türmodul | Zentraltaster-Modul`,
-    z. B. `de 0x0a,0x98,0x17,0x04,0x09`: Jalousie an Ausgang 8/9, Tür an Eingang 7 von
-    0x04 (aktiv = zu), Zentraltaster auf Modul 0x09 (0 = keine).
+- **Mode A - Türsperre für eine Jalousie (6 Byte)**
+  - Eintrag: `0a | Ausgänge wie im Jalousie-Eintrag | Türeingang | Türmodul | Zentraltaster-Modul | Zentraltaster-Modul 2`,
+    z. B. `de 0x0a,0x98,0x17,0x04,0x09,0x02`: Jalousie an Ausgang 8/9, Tür an Eingang 7
+    von 0x04 (aktiv = zu), Zentraltaster auf den Modulen 0x09 und 0x02 (0 = keines).
   - Bit 4 des Eingangsbytes: Eingang aktiv bedeutet Tür *zu* (sonst: Tür offen).
   - Solange die Tür offen ist, werden Bus-Befehle „ab“ ignoriert: global `00 7F`
     mit Jalousie-Bit (auch aus der Cron-Automatik) und einzeln `00 6Y ID`, ebenso
-    Taster „ab“ des Zentraltaster-Moduls. Andere Taster fahren weiter, „auf“ ist nie
+    Taster „ab“ der Zentraltaster-Module. Deshalb darf ein Zentraltaster-Modul keine
+    Taster tragen, die für diese Jalousie lokal gemeint sind. Andere Taster fahren weiter, „auf“ ist nie
     gesperrt. Ein gesperrter
     Befehl verfällt; eine laufende Fahrt bleibt unberührt.
   - Türzustand aus den Flanken des Türeingangs und aus den Statusframes des

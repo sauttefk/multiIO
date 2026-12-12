@@ -40,7 +40,7 @@ DEFINES         ;{
 ; mode 7 - unused: ends the table evaluation
 ; mode 8 - 5 retriggerable timer
 ; mode 9 - 5 blinker
-; mode a - 5 door lock for a blind
+; mode a - 6 door lock for a blind
 ; mode b - 1 nop
 ; mode c - 1 nop
 ; mode d - 6 awning (output1: on/off output2: open/close)

@@ -379,7 +379,7 @@ numParameter    clrf    temp2
                 retlw   0x00            ; mode 7 - nop
                 retlw   0x05            ; mode 8 - retriggerable timer
                 retlw   0x06            ; mode 9 - blinker
-                retlw   0x05            ; mode a - door lock for a blind
+                retlw   0x06            ; mode a - door lock for a blind
                 retlw   0x00            ; mode b - nop
                 retlw   0x00            ; mode c - nop
                 retlw   0x06            ; mode d - awning (output1: on/off output2: open/close)
@@ -396,7 +396,7 @@ numParameter    clrf    temp2
                 retlw   0x00            ; mode 7+ - nop
                 retlw   0x05            ; mode 8+ - retriggerable timer
                 retlw   0x06            ; mode 9+ - blinker
-                retlw   0x05            ; mode a+ - door lock for a blind
+                retlw   0x06            ; mode a+ - door lock for a blind
                 retlw   0x00            ; mode b+ - nop
                 retlw   0x00            ; mode c+ - nop
                 retlw   0x06            ; mode d+ - awning (output1: on/off output2: open/close)
