@@ -194,7 +194,9 @@ nicht gegenseitig stören:
 - **Gestaffelter Status:** Nach einem Zentralbefehl wie `00 7F 02` haben alle Module
   gleichzeitig einen Status fällig. Jedes hat einen eigenen Slot, also senden sie
   nacheinander in ID-Reihenfolge statt gleichzeitig (Bench: 0x4e nach 112–122 ms, 0x4f
-  nach 244 ms). Flanken (Tastendrücke) warten kürzer und gehen immer vor. Das untere
+  nach 244 ms). Flanken (Tastendrücke) warten nur 2–5 Ticks. Wartet ein eigener Status
+  noch auf seinen Slot, während Flanken anstehen, stellt das Modul ihn zurück, sendet
+  erst die Flanken und danach den Status (auch einen periodischen). Das untere
   Nibble der ID muss deshalb je Bus verschieden sein (Haus: 0x01–0x10, erfüllt).
 - **Grenze:** Beginnen zwei Teilnehmende auf wenige µs gleichzeitig, kann ein Treiber den
   anderen überdecken. Dann sieht der Sender sein Echo korrekt, obwohl die anderen einen

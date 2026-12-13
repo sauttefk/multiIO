@@ -33,7 +33,7 @@ CRC. Alte und neue Firmware verstehen sich nicht: alles in **einer Sitzung**.
 - [ ] Am Bench geprüft, dass `-GF` Programm, EEPROM und Konfiguration sichert und sich die
       Sicherung mit `-M -F … -Y` zurückschreiben lässt.
 - [ ] `make all-devices` auf dem Stand, der ins Haus geht; Commit notieren: `________`.
-- [ ] `shasum hexfiles/*.hex > hexfiles/SHA1SUMS` und die Dateien auf den Mac kopieren.
+- [ ] `shasum build/*.hex > build/SHA1SUMS` und die Dateien auf den Mac kopieren.
 - [ ] Logger mit CRC auf hal9000 vorbereitet, nicht installiert:
       `gcc -O2 -Wall -DHAVE_TERMIOS -DPROTO_CRC -o hcLogger.crc hcLogger.c`.
 - [ ] Zeitpunkt tagsüber, nicht um 16:30, 21:38 oder 00:19 (Cron).

@@ -42,9 +42,11 @@ Fremdversorgt geht es mit `-W` (2026-12-13 geprüft): PICkit 3 versorgt beide Mo
 falsch oder betraf einen Aufbau ohne Versorgung.
 
 **Nicht** den PICkit 2 beide Module versorgen lassen (`-T`): Der Orange Pi ist dabei
-zweimal hart neu gestartet, vermutlich Einbruch der USB-Versorgung. Beim ersten Mal war
-danach ein Byte der Unit-ID des PICkit 2 verfälscht (`pic?it2sautter`); zurückgesetzt mit
-`pk2cmd -Npickit2sautter`. Die Versorgung übernimmt immer der PICkit 3.
+dreimal hart neu gestartet (zuletzt im alten `run-relay.sh`, das 0x4e mit dem PICkit 2 und
+dessen Versorgung flashte; früher ging das), vermutlich Einbruch der USB-Versorgung.
+`host/run-relay.sh` flasht 0x4e deshalb mit `-W`, während der PICkit 3 versorgt. Beim ersten Mal war
+danach die Unit-ID des PICkit 2 verfälscht (`pic?it2sautter`, dann leer); zurückgesetzt mit
+`pk2cmd -Npickit2sautter` (der PICkit 2 meldet sich erst einige Sekunden danach wieder). Die Versorgung übernimmt immer der PICkit 3.
 
 ```sh
 pk2cmd -SBUR142163742 -PPIC16F946 -X -I                       # ID lesen (1460)
@@ -71,6 +73,8 @@ Für Modul B `-Spickit2sautter` statt `-SBUR142163742`.
 - `bustime.py BAUD N` – sendet N Polls ohne CRC an ein nicht vorhandenes Gerät; misst
   nur die Sendedauer über das Echo, die Module werten die Frames nicht aus.
 - `pk3volt.py` – liest Spannungen und Status des PICkit 3 (Scripting-Firmware).
+- `test_strip.py` – prüft ohne Hardware den Statusfilter: Statusframes nur an
+  Frame-Grenzen und mit gültiger CRC entfernen, nie aus Blockdaten oder Echos.
 
 ## Konfiguration über den Bus (`config.py`)
 
