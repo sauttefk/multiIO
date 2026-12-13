@@ -15,8 +15,9 @@ CRC. Alte und neue Firmware verstehen sich nicht: alles in **einer Sitzung**.
   Fremdversorgt (`-W`) liest er die ID `0000` (Bench). Ausleseschutz aus: die alte
   Firmware lässt sich vorher sichern.
 - Bisher wurde im Haus mit eingeschalteter Versorgung problemlos geflasht (User,
-  2026-12-13). Am Bench las `pk2cmd -W` dagegen die ID `0000`; die Ursache ist nicht
-  geklärt. Darum zuerst am eingebauten Modul nur lesend testen, welcher Weg geht:
+  2026-12-13). Am Bench geht das mit `pk2cmd -W` ebenfalls (2026-12-13: ID lesen,
+  schreiben, verifizieren, mit PICkit 2 bei Versorgung durch das andere PICkit). Trotzdem
+  zuerst am eingebauten Modul nur lesend testen:
   - **A (wie bisher):** Versorgung an, X6 gesteckt, PICkit speist nicht:
     `pk2cmd -PPIC16F946 -W -I` muss die ID des PIC16F946 zeigen, nicht `0000`.
   - **B (Rückfall):** Busversorgung aus, X6 am Modul ab, PICkit speist mit VPP zuerst:

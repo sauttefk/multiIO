@@ -35,8 +35,16 @@ Auslesen hart ausgefallen.
 
 ## Programmieren und auslesen
 
-Das PICkit muss das Modul versorgen und „VPP zuerst“ verwenden (`-X`); mit
-Fremdversorgung (`-W`) liest es die ID `0000`.
+Versorgt das PICkit das Modul selbst, braucht es „VPP zuerst“ (`-X`, MCLR ist aus).
+Fremdversorgt geht es mit `-W` (2026-12-13 geprüft): PICkit 3 versorgt beide Module
+(`-X -T -R`), PICkit 2 liest mit `-W` die ID `1460`, schreibt 0x4e (`-M`), verifiziert
+(`-Y`), danach antworten beide am Bus. Die frühere Notiz „mit `-W` liest es `0000`“ war
+falsch oder betraf einen Aufbau ohne Versorgung.
+
+**Nicht** den PICkit 2 beide Module versorgen lassen (`-T`): Der Orange Pi ist dabei
+zweimal hart neu gestartet, vermutlich Einbruch der USB-Versorgung. Beim ersten Mal war
+danach ein Byte der Unit-ID des PICkit 2 verfälscht (`pic?it2sautter`); zurückgesetzt mit
+`pk2cmd -Npickit2sautter`. Die Versorgung übernimmt immer der PICkit 3.
 
 ```sh
 pk2cmd -SBUR142163742 -PPIC16F946 -X -I                       # ID lesen (1460)
