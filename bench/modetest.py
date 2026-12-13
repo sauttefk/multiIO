@@ -65,47 +65,72 @@ def fr(data):
     return data + bytes([crc8(data[i:])])
 
 
-def strip_status(rx, sink=None):
-    """Vollständige Statusframes der Bench-Module aus einem Bytestrom entfernen."""
-    out, i = bytearray(), 0
-    while i < len(rx):
-        if (rx[i:i + 2] == b"\x00\x30" and i + 2 < len(rx) and rx[i + 2] in STATUS_IDS
-                and i + STATUS_LEN <= len(rx)):
-            if sink is not None:
-                f = rx[i:i + STATUS_LEN]
-                sink.append((time.time(), f[2], f[3] | f[4] << 8, f[5] | f[6] << 8))
-            i += STATUS_LEN
+# Frames mit Nutzdaten: Länge mit CRC. Innerhalb eines gültigen solchen Frames wird nicht
+# nach Statusframes gesucht (EEPROM-Daten oder Echos können 00 30 ID enthalten).
+PAYLOAD_LEN = {0x05: 6, 0x08: 6, 0x09: 9, 0x0B: 9, 0x0C: 5, 0x0D: 21, 0x0E: 21}
+
+
+def _frame_ok(f):
+    """Gültiger Frame: CRC über CMD..Ende ergibt 0 (bei 0D/0E ist die Blockcrc die Frame-CRC)."""
+    return crc8(f[1:]) == 0
+
+
+def _scan(buf, sink, final):
+    """Statusframes der Bench-Module an Frame-Grenzen entfernen. Ein Statusframe zählt
+    nur mit gültiger CRC. Gültige Frames mit Nutzdaten werden ganz übernommen; alles
+    andere (Fremdbytes, absichtlich kaputte oder CRC-lose Testframes) byteweise.
+    Liefert (Bytes ohne Statusframes, Rest); der Rest ist ein am Ende angefangener
+    Frame, über den erst weitere Bytes entscheiden (nur bei final=False)."""
+    out, i, n = bytearray(), 0, len(buf)
+    while i < n:
+        if buf[i] != 0:
+            out.append(buf[i]); i += 1
             continue
-        out.append(rx[i])
-        i += 1
-    return bytes(out)
+        if i + 1 >= n:                      # 00 am Ende: Frameanfang?
+            if final:
+                out.append(0); i += 1
+                continue
+            return bytes(out), bytes(buf[i:])
+        cmd = buf[i + 1]
+        if cmd == 0x30 and (i + 2 >= n or buf[i + 2] in STATUS_IDS):
+            if i + STATUS_LEN > n:
+                if final:
+                    out.append(0); i += 1
+                    continue
+                return bytes(out), bytes(buf[i:])
+            f = buf[i:i + STATUS_LEN]
+            if _frame_ok(f):
+                if sink is not None:
+                    sink.append((time.time(), f[2], f[3] | f[4] << 8, f[5] | f[6] << 8))
+                i += STATUS_LEN
+                continue
+        elif cmd in PAYLOAD_LEN:
+            L = PAYLOAD_LEN[cmd]
+            if i + L > n and not final:
+                return bytes(out), bytes(buf[i:])
+            if i + L <= n and _frame_ok(buf[i:i + L]):
+                out += buf[i:i + L]; i += L
+                continue
+        out.append(0); i += 1
+    return bytes(out), b""
+
+
+def strip_status(rx, sink=None):
+    """Statusframes der Bench-Module aus einem vollständig gelesenen Bytestrom entfernen."""
+    return _scan(rx, sink, True)[0]
 
 
 def strip_stream(buf, sink=None):
     """Wie strip_status, aber für einen laufenden Strom: (Bytes ohne Statusframes,
-    Rest). Der Rest ist ein am Ende angefangener Statusframe, der noch fehlt."""
-    out, i = bytearray(), 0
-    while i < len(buf):
-        f = buf[i:i + STATUS_LEN]
-        if f[0] == 0 and (len(f) < 2 or f[1] == 0x30) and (len(f) < 3 or f[2] in STATUS_IDS):
-            if len(f) < STATUS_LEN:
-                return bytes(out), bytes(buf[i:])
-            if sink is not None:
-                sink.append((time.time(), f[2], f[3] | f[4] << 8, f[5] | f[6] << 8))
-            i += STATUS_LEN
-            continue
-        out.append(buf[i])
-        i += 1
-    return bytes(out), b""
+    Rest). Der Rest ist ein am Ende angefangener Frame, der noch fehlt."""
+    return _scan(buf, sink, False)
 
 
 def status_pending(rx):
     """True, wenn rx mit einem angefangenen Statusframe (mindestens 00 30 ID) endet.
     Kürzere Reste (00, 00 30) zählen nicht: Antworten enden oft auf 00."""
-    for i in range(max(0, len(rx) - STATUS_LEN + 1), len(rx) - 2):
-        if rx[i:i + 2] == b"\x00\x30" and rx[i + 2] in STATUS_IDS:
-            return True
-    return False
+    rest = _scan(rx, None, False)[1]
+    return len(rest) >= 3 and rest[1] == 0x30 and rest[2] in STATUS_IDS
 
 
 class Bus:

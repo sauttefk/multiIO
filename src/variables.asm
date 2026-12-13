@@ -132,8 +132,9 @@ statOutHi:      1
 doorInLo:       1       ; inputs of a status frame, for doorStatus
 doorInHi:       1
 txCrc:          1       ; crc of the frame being sent (putStart/putTx/putEnd)
+statRetry:      1       ; bit 0: a status frame was put back for edges, send it next
                 endc
-                if txCrc > 0x1ef
+                if statRetry > 0x1ef
                     error "bank 3 ram overflow"
                 endif
 

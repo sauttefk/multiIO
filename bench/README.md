@@ -22,11 +22,31 @@ Auslesen hart ausgefallen.
   Die PICkit-3-Scripting-Firmware lässt sich damit nicht aufspielen; dafür
   PICkitminus unter Windows verwenden.
 - `gpasm` (gputils 1.5.2), `python3-serial`, `python3-usb`.
+- `pk2cmd` auf dem Mac (Apple Silicon, nativ), installiert in `~/.local/bin` zusammen mit
+  `PK2DeviceFile.dat` 2.64.36 (vom Bench; `pk2cmd` sucht sie im PATH):
+  ```sh
+  git clone https://github.com/jaka-fi/pk2cmd && cd pk2cmd/pk2cmd   # braucht brew libusb
+  sed -i '' 's/^#ifndef __APPLE__$/#if !defined(__APPLE__) || !defined(MACOSX_HID)/' pk2usb.h
+  make TARGET=freebsd LIBUSB=/opt/homebrew CC=c++ DBG="-O2 -w"
+  ```
+  Die Änderung in `pk2usb.h` ist nötig, weil der Header auf macOS sonst den alten
+  IOKit-Weg statt libusb annimmt. Mit angeschlossenem PICkit noch nicht getestet;
+  macOS belegt HID-Geräte selbst, eventuell ist `sudo` nötig.
 
 ## Programmieren und auslesen
 
-Das PICkit muss das Modul versorgen und „VPP zuerst“ verwenden (`-X`); mit
-Fremdversorgung (`-W`) liest es die ID `0000`.
+Versorgt das PICkit das Modul selbst, braucht es „VPP zuerst“ (`-X`, MCLR ist aus).
+Fremdversorgt geht es mit `-W` (2026-12-13 geprüft): PICkit 3 versorgt beide Module
+(`-X -T -R`), PICkit 2 liest mit `-W` die ID `1460`, schreibt 0x4e (`-M`), verifiziert
+(`-Y`), danach antworten beide am Bus. Die frühere Notiz „mit `-W` liest es `0000`“ war
+falsch oder betraf einen Aufbau ohne Versorgung.
+
+**Nicht** den PICkit 2 beide Module versorgen lassen (`-T`): Der Orange Pi ist dabei
+dreimal hart neu gestartet (zuletzt im alten `run-relay.sh`, das 0x4e mit dem PICkit 2 und
+dessen Versorgung flashte; früher ging das), vermutlich Einbruch der USB-Versorgung.
+`host/run-relay.sh` flasht 0x4e deshalb mit `-W`, während der PICkit 3 versorgt. Beim ersten Mal war
+danach die Unit-ID des PICkit 2 verfälscht (`pic?it2sautter`, dann leer); zurückgesetzt mit
+`pk2cmd -Npickit2sautter` (der PICkit 2 meldet sich erst einige Sekunden danach wieder). Die Versorgung übernimmt immer der PICkit 3.
 
 ```sh
 pk2cmd -SBUR142163742 -PPIC16F946 -X -I                       # ID lesen (1460)
@@ -53,6 +73,8 @@ Für Modul B `-Spickit2sautter` statt `-SBUR142163742`.
 - `bustime.py BAUD N` – sendet N Polls ohne CRC an ein nicht vorhandenes Gerät; misst
   nur die Sendedauer über das Echo, die Module werten die Frames nicht aus.
 - `pk3volt.py` – liest Spannungen und Status des PICkit 3 (Scripting-Firmware).
+- `test_strip.py` – prüft ohne Hardware den Statusfilter: Statusframes nur an
+  Frame-Grenzen und mit gültiger CRC entfernen, nie aus Blockdaten oder Echos.
 
 ## Konfiguration über den Bus (`config.py`)
 
