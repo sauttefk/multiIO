@@ -517,11 +517,12 @@ statDue         banksel statRetry
                 movlw   TXTRIES
                 movwf   txTries
                 movfw   deviceID        ; silence before a status frame:
-                andlw   0x0f            ; STATSLOT + 2 x (ID & 0x0f) ticks. After a
+                andlw   0x0f            ; STATSLOT + 3 x (ID & 0x0f) ticks. After a
                 movwf   txWait          ; central command all modules have one due:
                 addwf   txWait,f        ; one slot each, they send one after the
-                movlw   STATSLOT        ; other in ID order, and edges (2..5 ticks)
-                addwf   txWait,f        ; still go first
+                addwf   txWait,f        ; other in ID order. Slots are 3 ticks apart
+                movlw   STATSLOT        ; (main loop latency); edges (2..5 ticks)
+                addwf   txWait,f        ; go first
                 ;}
 
 mainLoop2       banksel skipRxCnt       ; parseRx works in bank 0

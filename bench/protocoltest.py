@@ -34,8 +34,8 @@ def listen(bus, seconds, keep_status=False):
     """Mithören; Statusframes landen mit Empfangszeit in bus.status, außer keep_status."""
     end = time.time() + seconds
     rx, out, pend = b"", b"", b""
-    while time.time() < end:
-        d = bus.s.read(64)
+    while time.time() < end or (pend and time.time() < end + 0.05):
+        d = bus.s.read(64)                  # nach dem Fenster: angefangenen Frame fertig lesen
         rx += d
         if not keep_status and d:
             o, pend = strip_stream(pend + d, bus.status)   # angefangenen Frame zurückhalten
@@ -296,12 +296,14 @@ def run(bus, c, quick=False):
         raw(bus, [0x00, 0x02, A], 0.8)    # gespeicherte Ausgänge wieder 0
 
     # 14. Statusframes 00 30 ID inLo inHi outLo outHi crc: bei Änderung sofort, sonst alle 10 s.
+    #     „Sofort“ heißt nach dem eigenen Slot: ändern sich beide Module, sendet 0x4e nach
+    #     ≈144 ms Ruhe, 0x4f danach nach weiteren ≈150 ms; daher 0,6 s mithören.
     bus.status.clear()
-    raw(bus, [0x00, 0x11, A], 0.3)          # Eingang 1: Zeit-Lichter 0x000A an
+    raw(bus, [0x00, 0x11, A], 0.6)          # Eingang 1: Zeit-Lichter 0x000A an
     st = [s for s in bus.status if s[1] == A]
     c("Status sofort nach Änderung (Ausgänge 000a)", any(s[3] == 0x000A for s in st),
       " ".join("%04x" % s[3] for s in st))
-    raw(bus, [0x00, 0x01, 0xFF], 0.3)       # alles aus
+    raw(bus, [0x00, 0x01, 0xFF], 0.6)       # alles aus
     st = [s for s in bus.status if s[1] == A]
     c("Status sofort nach Ausschalten (Ausgänge 0000)", bool(st) and st[-1][3] == 0, 
       " ".join("%04x" % s[3] for s in st))
@@ -341,7 +343,7 @@ def run(bus, c, quick=False):
             info += "; ab Byte %d (%.2f s): %s" % (i, i * 10 / 38400, rx[max(0, i - 2):i + 10].hex(" "))
         c("Bus belegt: kein Modul sendet dazwischen (Echo unverändert)", rx == jam, info)
         strip_status(extra, bus.status)
-        listen(bus, 0.5)                    # Statusframes einzeln mit Empfangszeit
+        listen(bus, 0.8)                    # Statusframes einzeln mit Empfangszeit
         late = sorted(set(s[1] for s in bus.status))
         c("nach Belegung: beide senden ihren Status nach", late == sorted((A, B)),
           " ".join("%02x@%.0fms" % (s[1], (s[0] - t_end) * 1000) for s in bus.status))
