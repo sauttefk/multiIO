@@ -14,8 +14,15 @@ CRC. Alte und neue Firmware verstehen sich nicht: alles in **einer Sitzung**.
   „VPP zuerst“ (`-X`), und dafür muss der PICkit die 5 V des Moduls selbst schalten (`-T`).
   Fremdversorgt (`-W`) liest er die ID `0000` (Bench). Ausleseschutz aus: die alte
   Firmware lässt sich vorher sichern.
-- Deshalb: **Busversorgung aus und X6 am gerade geflashten Modul abziehen.** Steckt X6, würde
-  der PICkit über den Bus alle 16 Module speisen; das schafft er nicht.
+- Bisher wurde im Haus mit eingeschalteter Versorgung problemlos geflasht (User,
+  2026-12-13). Am Bench las `pk2cmd -W` dagegen die ID `0000`; die Ursache ist nicht
+  geklärt. Darum zuerst am eingebauten Modul nur lesend testen, welcher Weg geht:
+  - **A (wie bisher):** Versorgung an, X6 gesteckt, PICkit speist nicht:
+    `pk2cmd -PPIC16F946 -W -I` muss die ID des PIC16F946 zeigen, nicht `0000`.
+  - **B (Rückfall):** Busversorgung aus, X6 am Modul ab, PICkit speist mit VPP zuerst:
+    `pk2cmd -PPIC16F946 -X -T -I`. Mit gestecktem X6 würde der PICkit über den Bus alle
+    16 Module speisen; das schafft er nicht.
+  In den Befehlen unten `-W` (A) bzw. `-X -T` (B) einsetzen.
 
 ## Vorher (ohne Eile, alte Firmware läuft weiter)
 
@@ -33,13 +40,13 @@ CRC. Alte und neue Firmware verstehen sich nicht: alles in **einer Sitzung**.
 ## Umstieg
 
 1. [ ] `systemctl stop hcLogger` auf hal9000 (kein Sendeversuch während der Arbeit).
-2. [ ] Busversorgung zentral abschalten.
+2. [ ] Nur Weg B: Busversorgung zentral abschalten.
 3. [ ] Je Modul (Reihenfolge egal):
-       - X6 abziehen, PICkit an SV1;
-       - alte Firmware sichern: `pk2cmd -PPIC16F946 -X -T -GF alt-0xYY.hex`
+       - Weg B: X6 abziehen; PICkit an SV1;
+       - alte Firmware sichern: `pk2cmd -PPIC16F946 <A/B> -GF alt-0xYY.hex`
          (Programm, EEPROM, Konfiguration);
-       - neue schreiben und prüfen: `pk2cmd -PPIC16F946 -X -T -M -F multiIO.device0xYY.hex -Y`;
-       - PICkit ab, X6 wieder stecken, abhaken.
+       - neue schreiben und prüfen: `pk2cmd -PPIC16F946 <A/B> -M -F multiIO.device0xYY.hex -Y`;
+       - PICkit ab, Weg B: X6 wieder stecken; abhaken.
 
 | ID   | gesichert | geschrieben + geprüft | X6 wieder gesteckt |
 |------|-----------|-----------------------|--------------------|
@@ -60,7 +67,8 @@ CRC. Alte und neue Firmware verstehen sich nicht: alles in **einer Sitzung**.
 | 0x0f | [ ] | [ ] | [ ] |
 | 0x10 | [ ] | [ ] | [ ] |
 
-4. [ ] Busversorgung einschalten.
+4. [ ] Weg B: Busversorgung einschalten. Weg A: Module liefen schon nach dem Schreiben
+       mit der neuen Firmware los; einmal alle per Versorgung aus/an neu starten.
 5. [ ] Logger mit CRC einsetzen: `cp hcLogger.crc /usr/local/sbin/hcLogger`,
        `systemctl start hcLogger`.
 
@@ -75,7 +83,7 @@ CRC. Alte und neue Firmware verstehen sich nicht: alles in **einer Sitzung**.
 
 ## Zurück
 
-1. Busversorgung aus; je Modul X6 ab und `pk2cmd -PPIC16F946 -X -T -M -F alt-0xYY.hex -Y`.
+1. Je Modul wie beim Umstieg (Weg A oder B): `pk2cmd -PPIC16F946 <A/B> -M -F alt-0xYY.hex -Y`.
 2. Den vor dem Umstieg installierten Logger V1 mit `-q` (ohne CRC) zurück nach
    `/usr/local/sbin/hcLogger`, Dienst neu starten.
 3. `homecontrol.pl` mit FIFO kann bleiben: der Logger V1 mit `-q` sendet ohne CRC.
