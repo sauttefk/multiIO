@@ -59,12 +59,11 @@ typedef struct {
     uint8_t  buf[MIO_FRAME_MAX];
     int      have, want;     /* want 0: waiting for a start byte */
     uint32_t last_rx_ms;
-    int      rx_any;
 
     /* sender */
     mio_txq  q[MIO_QLEN];
     int      q_head, q_count, q_tries;
-    int      echo_wait;
+    int      echo_wait, backoff;
     uint32_t echo_deadline, backoff_until;
 
     /* modules */

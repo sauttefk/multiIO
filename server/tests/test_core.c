@@ -29,14 +29,16 @@ static void write_cb(void *ctx, const uint8_t *b, int n)
 static mio_core c;
 static uint32_t now;
 
-static void reset(void)
+static void reset_at(uint32_t t)
 {
     mio_platform p = { NULL, write_cb, log_cb };
     nlog = nsent = 0;
-    now = 1000;
+    now = t;
     mio_init(&c, &p, 42, now);
     nlog = 0;                               /* drop "ev start" */
 }
+
+static void reset(void) { reset_at(1000); }
 
 static void feed(const uint8_t *b, int n)
 {
@@ -127,20 +129,22 @@ int main(void)
     /* sending */
     reset();
     check("Zeile ohne CRC angenommen", mio_send_line(&c, "00 7F 02", "fifo") == 0, last());
+    run(MIO_CS_MS - 1);
+    check("nach Start: erst nach 20 ms Ruhe senden", nsent == 0, "");
     run(1);
-    check("ruhiger Bus: sofort gesendet, CRC angehängt",
+    check("ruhiger Bus: nach 20 ms gesendet, CRC angehängt",
           nsent == 1 && sentn[0] == 4 && !memcmp(sent[0], "\x00\x7f\x02\x12", 4), "");
     feed(sent[0], sentn[0]);                /* echo */
     check("Echo: tx ok try=1", strstr(last(), "tx 007f0212 ok try=1 src=fifo") != NULL, last());
 
     reset();
     mio_send_line(&c, "00 7f 02", "fifo");
-    run(MIO_ECHO_MS * MIO_SEND_TRIES + 60 * MIO_SEND_TRIES);
+    run(MIO_CS_MS + MIO_ECHO_MS * MIO_SEND_TRIES + 60 * MIO_SEND_TRIES);
     check("ohne Echo: 5 Versuche, dann fail", nsent == MIO_SEND_TRIES && has("tx 007f0212 fail tries=5"), last());
 
     reset();
     mio_send_line(&c, "00 7f 02", "fifo");
-    run(1);
+    run(MIO_CS_MS);
     uint8_t bad[4];
     memcpy(bad, sent[0], 4);
     bad[3] ^= 1;
@@ -188,6 +192,36 @@ int main(void)
     now += MIO_SNAP_MS;
     mio_tick(&c, now);
     check("stündlicher Schnappschuss", has("snap d=07 in=000f out=0020"), last());
+
+    /* 32-bit ms counter: start late, wrap during send, long idle after backoff */
+    reset_at(0x80000000u);
+    mio_send_line(&c, "00 7f 02", "fifo");
+    run(MIO_CS_MS);
+    check("Start bei now=2^31: gesendet", nsent == 1, "");
+
+    reset_at(0xFFFFFFF0u);
+    mio_send_line(&c, "00 7f 02", "fifo");
+    run(MIO_CS_MS);
+    feed(sent[0], sentn[0]);
+    check("Senden und Echo über den Überlauf", nsent == 1 && has("tx 007f0212 ok try=1"), last());
+
+    reset();
+    mio_send_line(&c, "00 7f 02", "fifo");
+    run(MIO_CS_MS + MIO_ECHO_MS + 1);       /* first try without echo: backoff set */
+    check("Backoff aktiv, noch nicht wiederholt", nsent == 1 && c.backoff, "");
+    now += 0x90000000u;                     /* 2^31+ ms later, no tick in between */
+    mio_tick(&c, now);
+    check("nach Backoff und 2^31 ms Stille: Wiederholung gesendet", nsent == 2, "");
+    feed(sent[1], sentn[1]);
+    n = fr(f, (const uint8_t[]){0x00, 0x30, 0x07, 0, 0, 0, 0}, 7);
+    feed(f, n);
+    for (int k = 0; k < 6; k++) {
+        now += 0x20000000u;
+        mio_tick(&c, now);
+    }
+    nlog = 0;
+    feed(f, n);
+    check("Modul nach 2^31 ms: lost blieb, back kommt", has("ev back d=07"), last());
 
     printf("ERGEBNIS: %s\n", failures ? "FEHLER" : "alle bestanden");
     return failures ? 1 : 0;

@@ -165,7 +165,6 @@ void mio_rx(mio_core *c, uint8_t b, uint32_t now)
     if (c->want && since(now, c->last_rx_ms) >= MIO_FRAME_GAP_MS)
         drop_incomplete(c);
     c->last_rx_ms = now;
-    c->rx_any = 1;
 
     if (!c->want) {                         /* waiting for the start byte */
         if (b == 0x00) {
@@ -260,20 +259,33 @@ static int may_send(const mio_core *c, uint32_t now)
 {
     if (!c->q_count || c->echo_wait || c->want)
         return 0;
-    if (since(now, c->backoff_until) < 0)
+    if (c->backoff && since(now, c->backoff_until) < 0)
         return 0;
-    if (!c->rx_any)
-        return 1;
     int32_t quiet = since(now, c->last_rx_ms);
     return quiet >= MIO_CS_MS && (quiet < MIO_SKIP_LO_MS || quiet >= MIO_SKIP_HI_MS);
+}
+
+/* 32-bit ms wrap after 49.7 days: keep every stored time within 2^31 ms of now */
+#define MIO_OLD_MS 1000000000
+static void keep_recent(uint32_t *t, uint32_t now)
+{
+    if (since(now, *t) > MIO_OLD_MS || since(now, *t) < -MIO_OLD_MS)
+        *t = now - MIO_OLD_MS;
 }
 
 void mio_tick(mio_core *c, uint32_t now)
 {
     if (c->want && since(now, c->last_rx_ms) >= MIO_FRAME_GAP_MS)
         drop_incomplete(c);
+    keep_recent(&c->last_rx_ms, now);
+    for (int i = 0; i < 256; i++)
+        if (c->dev[i].seen)
+            keep_recent(&c->dev[i].last_ms, now);
+    /* deadlines lie at most 150 ms ahead: far ahead means long past */
+    if (c->backoff && (since(now, c->backoff_until) >= 0 || since(now, c->backoff_until) < -MIO_OLD_MS))
+        c->backoff = 0;
 
-    if (c->echo_wait && since(now, c->echo_deadline) >= 0) {   /* no correct echo */
+    if (c->echo_wait && (since(now, c->echo_deadline) >= 0 || since(now, c->echo_deadline) < -MIO_OLD_MS)) {   /* no correct echo */
         c->echo_wait = 0;
         if (c->q_tries >= MIO_SEND_TRIES) {
             char h[MIO_FRAME_MAX * 2 + 1];
@@ -285,6 +297,7 @@ void mio_tick(mio_core *c, uint32_t now)
             c->q_count--;
         } else {
             c->backoff_until = now + 10 + rnd(c) % 40;
+            c->backoff = 1;
         }
     }
     if (may_send(c, now)) {
@@ -328,15 +341,13 @@ int32_t mio_next_due(const mio_core *c, uint32_t now)
     if (c->echo_wait) {
         int32_t t = since(c->echo_deadline, now);
         if (t < due) due = t;
-    } else if (c->q_count) {
-        int32_t t = since(c->backoff_until, now);
-        if (c->rx_any) {
-            int32_t quiet = since(now, c->last_rx_ms);
-            int32_t cs = quiet < MIO_CS_MS ? MIO_CS_MS - quiet :
-                         quiet < MIO_SKIP_LO_MS ? 0 :
-                         quiet < MIO_SKIP_HI_MS ? MIO_SKIP_HI_MS - quiet : 0;
-            if (cs > t) t = cs;
-        }
+    } else if (c->q_count && !c->want) {    /* while receiving: frame gap above */
+        int32_t t = c->backoff ? since(c->backoff_until, now) : 0;
+        int32_t quiet = since(now, c->last_rx_ms);
+        int32_t cs = quiet < MIO_CS_MS ? MIO_CS_MS - quiet :
+                     quiet < MIO_SKIP_LO_MS ? 0 :
+                     quiet < MIO_SKIP_HI_MS ? MIO_SKIP_HI_MS - quiet : 0;
+        if (cs > t) t = cs;
         if (t < due) due = t;
     }
     return due < 0 ? 0 : due;
@@ -348,5 +359,7 @@ void mio_init(mio_core *c, const mio_platform *p, uint32_t seed, uint32_t now)
     c->p = *p;
     c->rnd = seed ? seed : 1;
     c->snap_ms = now;
+    c->last_rx_ms = now;                    /* start counts as bus activity: the first */
+                                            /* frame also waits for carrier sense */
     logf_(c, "ev start ver=%s", MIO_VERSION);
 }

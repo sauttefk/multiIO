@@ -71,7 +71,19 @@ Ohne gestellte Uhr (Jahr < 2025) steht `unsync up=<ms>` statt der Zeit, Datei
 
 ## Stand
 
-- 2026-12-14: Kerntests und Ende-zu-Ende-Tests auf macOS bestanden.
-- **Noch nicht auf Hardware geprüft** (Bench nicht erreichbar): echtes FTDI-Echo,
-  Low-Latency-Modus, Zeitverhalten gegenüber den Modulen.
+- 2026-12-14 geprüft, nur auf macOS: Kerntests mit simulierter Zeit (ASan/UBSan, auch
+  Zählerüberlauf nach 49,7 Tagen), Ende-zu-Ende über ein Pseudo-Terminal (Senden, Echo,
+  Wiederholung, Lock, abgezogener Adapter, Aufzeichnung). Ohne Warnungen mit clang 21 und
+  GCC 16; der Kern baut freistehend mit `arm-none-eabi-gcc` (3,8 KB Code).
+- **Nicht geprüft:** Übersetzung unter Linux (der `__linux__`-Teil mit Low-Latency-Modus
+  wurde nie kompiliert), echtes FTDI-Echo, Zeitverhalten gegenüber den Modulen. Bench und
+  hal9000 waren aus dem Netz des Entwicklungsrechners nicht erreichbar.
 - Nicht im Haus eingesetzt: Dort läuft noch Firmware ohne CRC und `hcLogger`.
+
+## Hinweise für den Betrieb
+
+- Nach dem Start wird wie nach Busverkehr erst 20 ms Ruhe abgewartet.
+- Adapter weg (EOF/EIO): Zeile `ev busgone`, Ende mit Status 1; systemd startet neu.
+- Logverzeichnis nicht beschreibbar: einmalige Meldung auf stderr, bis es wieder geht.
+- `/var/lock` braucht meist root oder die Gruppe `lock`; für einen Dienstbenutzer ohne
+  root `-L /run/mioserver` (z. B. `RuntimeDirectory=` in der systemd-Unit) verwenden.

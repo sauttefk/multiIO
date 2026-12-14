@@ -105,5 +105,19 @@ p.terminate(); p.wait(timeout=5); os.close(m); os.close(s)
 check("zweite Instanz am selben Gerät abgewiesen", r.returncode == 2 and b"in use" in r.stderr,
       r.stderr.decode().strip())
 
+# Adapter abgezogen: Master schließen, Server muss sich mit Fehler beenden
+d = tempfile.mkdtemp()
+m, s = pty.openpty()
+p = subprocess.Popen([b, "-f", os.ttyname(s), "-d", d, "-L", d], stderr=subprocess.DEVNULL)
+time.sleep(0.3)
+os.close(s); os.close(m)
+try:
+    rc = p.wait(timeout=5)
+except subprocess.TimeoutExpired:
+    p.kill(); rc = None
+log = logs(d)
+check("Adapter weg: ev busgone, Ende mit Fehler", rc == 1 and any("ev busgone" in l for l in log),
+      (rc, log[-2:]))
+
 print("ERGEBNIS: alle bestanden" if ok else "ERGEBNIS: FEHLER")
 sys.exit(0 if ok else 1)

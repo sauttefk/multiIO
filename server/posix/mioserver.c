@@ -33,7 +33,7 @@
 #endif
 
 static const char *logdir = "/var/log/multiio";
-static int to_stdout;
+static int to_stdout, log_err;
 static int tty_fd = -1, is_tty;
 static char lockpath[512];
 static volatile sig_atomic_t stop;
@@ -53,7 +53,7 @@ static void log_cb(void *ctx, const char *line)
     clock_gettime(CLOCK_REALTIME, &ts);
     struct tm tm;
     gmtime_r(&ts.tv_sec, &tm);
-    char stamp[40], path[600];
+    char stamp[96], path[600];
     if (tm.tm_year + 1900 >= 2025) {
         snprintf(stamp, sizeof stamp, "%04d-%02d-%02dT%02d:%02d:%02d.%03ldZ",
                  tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min,
@@ -69,13 +69,20 @@ static void log_cb(void *ctx, const char *line)
         fflush(stdout);
     }
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0640);
+    int ok = 0;
     if (fd >= 0) {
         char out[MIO_LINE_MAX + 64];
         int n = snprintf(out, sizeof out, "%s %s\n", stamp, line);
         if (n > (int)sizeof out - 1)
             n = (int)sizeof out - 1;
-        if (write(fd, out, (size_t)n) < 0) { /* nothing sensible to do */ }
+        ok = write(fd, out, (size_t)n) == n;
         close(fd);
+    }
+    if (ok)
+        log_err = 0;
+    else if (!log_err) {                    /* report once, until a write works again */
+        fprintf(stderr, "cannot write log %s: %s\n", path, strerror(errno));
+        log_err = 1;
     }
 }
 
@@ -256,8 +263,13 @@ int main(int argc, char **argv)
             ssize_t n = read(tty_fd, b, sizeof b);
             if (n == 0 && !is_tty)
                 break;                      /* end of a recorded stream */
-            if (n < 0 && errno != EAGAIN && errno != EINTR) {
-                perror("read");
+            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+                /* readable but no data, or EIO: adapter unplugged */
+                char msg[80];
+                snprintf(msg, sizeof msg, "ev busgone err=%s", n == 0 ? "eof" : strerror(errno));
+                for (char *q = msg; *q; q++)
+                    if (*q == ' ' && q > msg + 11) *q = '_';
+                core.p.log(core.p.ctx, msg);
                 status = 1;
                 break;
             }
